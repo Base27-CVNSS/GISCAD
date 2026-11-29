@@ -109,7 +109,7 @@ class ComVersionTests(TestCase):
     def test_cli_inventory_and_mismatch_preserve_source(self):
         hosts = [cap.Host("autocad", year, "win32") for year in (2023, 2024, 2027)]
         parser = cli.parser()
-        with temp() as tmp, patch.object(cap.sys, "platform", "win32"), \
+        with temp() as tmp, patch.object(cap, "platform_name", return_value="win32"), \
                 patch.object(cap, "installed_windows", return_value=hosts), \
                 patch.object(cap, "com_registration", return_value=registered(2024)):
             output, _ = cli.run(parser.parse_args(["capabilities", "--year", "2023"]))
@@ -196,9 +196,10 @@ class EditProxyTests(TestCase):
                 fresh.SaveAs.side_effect = lambda file, _: Path(file).write_bytes(b"DXF")
                 stale = Mock(ModelSpace=Mock(Count=495), ReadOnly=False)
                 plotted = []
-                def plot(document, path):
+                def plot(document, path, *, rebind):
                     plotted.append(document)
                     path.write_bytes(b"PDF")
+                    return rebind()
                 def edit(document, *, rebind):
                     self.assertEqual(plotted, [stale])
                     self.assertIs(document, fresh)
@@ -207,7 +208,7 @@ class EditProxyTests(TestCase):
                     return {"AcDbLine": "AB"}
                 with patch.object(backend, "connect"), \
                         patch.object(backend, "open_exact", side_effect=[original, original, stale, fresh]), \
-                        patch.object(backend, "active", side_effect=[original, fresh, fresh, fresh, fresh]), \
+                        patch.object(backend, "active", side_effect=[original]+[fresh]*8), \
                         patch.object(backend, "layout_to_pdf", return_value="A1"), \
                         patch.object(backend, "session_identity", return_value=cap.Host("autocad", 2024, "win32")), \
                         patch.object(backend, "plot", side_effect=plot), \

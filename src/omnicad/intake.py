@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 
 from .records import digest,write_json
 
-CACHE_VERSION=1
+CACHE_VERSION=2
 MAX_XML=20<<20
 
 
@@ -27,7 +27,10 @@ def pdf_info(path, include_text=True):
             w,h=h,w
             cw,ch=ch,cw
         item={"size_mm":[round(x*25.4/72,4) for x in (w,h)],
-              "crop_mm":[round(x*25.4/72,4) for x in (cw,ch)]}
+              "crop_mm":[round(x*25.4/72,4) for x in (cw,ch)],
+              "crop_edge_delta_mm":[round((float(getattr(p.cropbox,edge))-float(getattr(p.mediabox,edge)))
+                                           *unit*25.4/72,4)
+                                    for edge in ("left","bottom","right","top")]}
         if include_text:
             item["text"]=(p.extract_text() or "")[:16000]
         pages.append(item)

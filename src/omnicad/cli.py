@@ -9,7 +9,7 @@ from xml.etree.ElementTree import ParseError
 
 import ezdxf
 
-from . import acceptance, capabilities, exchange, supervisor, dxf, intake, intent, mechanical, oqa, pdfquality, records
+from . import acceptance, capabilities, diagnostic, exchange, supervisor, dxf, intake, intent, mechanical, oqa, pdfquality, records
 from .formal import internal_notes
 from .manifest import load
 from .paper import check_pdf, preview
@@ -58,6 +58,9 @@ def parser():
     q.add_argument("--year", type=int)
     q.add_argument("--backend", choices=capabilities.BACKENDS, default="auto")
     q.add_argument("--probe-file",type=Path)
+    q=s.add_parser("doctor",help="Inspect dependencies, workspace, and COM registration without starting CAD")
+    q.add_argument("--workspace",type=Path,default=Path("."))
+    q.add_argument("--year",type=int)
     q=s.add_parser("verify-exchange",help="Check returned DXF/DWG/PDF without claiming native acceptance")
     q.add_argument("folder",type=Path)
     q=s.add_parser("native-reset",help="Archive the shared circuit after manual host review")
@@ -133,12 +136,18 @@ def report(job,drawing,pdf=None,review=None,dwg=None):
 
 def run(a):
     command=a.command
+    if command=="doctor":
+        return diagnostic.inspect(a.workspace,a.year),0
     if command=="capabilities":
         hosts=capabilities.installed_windows()
-        host,backend=capabilities.choose(hosts,a.backend,a.product,a.year)
         registered=capabilities.com_registration()
         refusal=None
-        if a.year is not None and a.product!="lt" and a.backend!="exchange" and capabilities.sys.platform=="win32":
+        try:
+            host,backend=capabilities.choose(hosts,a.backend,a.product,a.year)
+        except ValueError as exc:
+            host,backend=capabilities.Host("unknown",a.year,capabilities.platform_name()),"blocked"
+            refusal=str(exc)
+        if a.year is not None and a.product!="lt" and a.backend!="exchange" and capabilities.platform_name()=="win32":
             try:
                 capabilities.require_registered_year(a.year, registered)
             except capabilities.VersionConflict as exc:
@@ -286,6 +295,11 @@ def run(a):
                 a.native_state,a.native_timeout,a.native_budget)
         except capabilities.VersionConflict as exc:
             return {"status":"version_conflict","reason":str(exc),"qa":preflight,
+                    "available_installed_years":sorted({h.year for h in capabilities.installed_windows()
+                                                         if h.product=="autocad" and h.year}),
+                    "com_registration":capabilities.com_registration().report(),
+                    "next_step":"Open the preserved DXF in the requested AutoCAD. To automate a different "
+                                "release, explicitly select the matched registered release after checking capabilities.",
                     "preserved_dxf":str(a.drawing.resolve()),"native_published":False},2
         result=report(job,Path(output["readback"]),Path(output["pdf"]) if output["pdf"] else None,dwg=Path(output["dwg"]))
         result["autocad"]=output

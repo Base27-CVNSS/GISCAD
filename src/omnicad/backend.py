@@ -1,6 +1,5 @@
 """Backend boundary and the opt-in AutoCAD Windows adapter."""
 import re
-import sys
 import time
 from pathlib import Path
 from typing import Protocol
@@ -8,7 +7,7 @@ from uuid import uuid4
 
 from .dxf import LAYOUT
 from .records import copy_new, digest
-from .capabilities import AUTOCAD_PROGID, VersionConflict, require_registered_year, session_identity
+from .capabilities import AUTOCAD_PROGID, VersionConflict, platform_name, require_registered_year, session_identity
 from .supervisor import classify
 
 
@@ -55,7 +54,7 @@ def _connect(client, expected_year):
 
 
 def connect(expected_year=None):
-    if sys.platform != "win32":
+    if platform_name() != "win32":
         raise ValueError("AutoCAD COM requires Windows")
     try:
         import win32com.client
@@ -153,14 +152,27 @@ def layout_to_pdf(c,pdf,sheet):
     return name
 
 
-def plot(c, target):
+def plot(c, target, *, rebind):
+    """Plot once and return an exact, live proxy after the plot boundary."""
     original = c.GetVariable("BACKGROUNDPLOT")
+    engine = c.Plot
+    primary = None
+    c.SetVariable("BACKGROUNDPLOT", 0)
     try:
-        c.SetVariable("BACKGROUNDPLOT", 0)
-        if not c.Plot.PlotToFile(str(target), "DWG To PDF.pc3") or target.stat().st_size == 0:
+        if not engine.PlotToFile(str(target), "DWG To PDF.pc3") or target.stat().st_size == 0:
             raise RuntimeError("AutoCAD did not write a valid-sized PDF")
+    except Exception as exc:
+        primary = exc
+        raise
     finally:
-        c.SetVariable("BACKGROUNDPLOT", original)
+        try:
+            c = rebind()
+            c.SetVariable("BACKGROUNDPLOT", original)
+        except Exception as restore:
+            if primary is not None:
+                raise RuntimeError(f"PDF plot failed ({primary}); CAD plot setting restoration also failed") from restore
+            raise
+    return c
 
 
 EDITABLE_KINDS = {"AcDbLine", "AcDbCircle", "AcDbArc", "AcDbPolyline", "AcDbText", "AcDbMText",
@@ -272,7 +284,7 @@ class AutoCAD:
                 from .pdfquality import repair_plot
 
                 raw = destination/"raw-plot.pdf"
-                plot(c,raw)
+                c=plot(c,raw,rebind=lambda: active(app,dwg))
                 output["pdf_structure_repair"] = repair_plot(raw,pdf)
                 if not pdf.exists():
                     copy_new(raw,pdf)
@@ -284,7 +296,7 @@ class AutoCAD:
                 c = open_exact(app,dwg)
                 if sheet:
                     replot = destination/"independent.pdf"
-                    plot(c,replot)
+                    c=plot(c,replot,rebind=lambda: active(app,dwg))
                     output["replot"] = str(replot)
                     output["replot_sha256"] = digest(replot)
             c.SaveAs(str(export),65)

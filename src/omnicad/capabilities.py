@@ -11,6 +11,11 @@ BACKENDS = ("auto", "com", "exchange")
 AUTOCAD_PROGID = "AutoCAD.Application"
 
 
+def platform_name():
+    """Platform for capability routing; callers can inject it in isolation."""
+    return sys.platform
+
+
 class VersionConflict(ValueError):
     """A requested AutoCAD release cannot be used before any drawing write."""
 
@@ -53,7 +58,7 @@ def _executable_year(exe):
 
 def com_registration(*, read=None, path_exists=None):
     """Read the effective HKCR view used by this interpreter; never call COM."""
-    if read is None and sys.platform != "win32":
+    if read is None and platform_name() != "win32":
         return ComRegistration(status="unsupported_platform")
     read = read or _registry_default
     path_exists = path_exists or (lambda exe: Path(exe).is_file())
@@ -147,7 +152,7 @@ def acadver_year(version):
 
 def installed_windows():
     """Read registered product information; no COM attach, launch or registry writes."""
-    if sys.platform != "win32":
+    if platform_name() != "win32":
         return []
     import winreg
     found = {}
@@ -229,7 +234,7 @@ def session_identity(application):
     reported_year = acadver_year(version)
     path_year = _executable_year(exe)
     year = None if reported_year and path_year and reported_year != path_year else reported_year or path_year
-    return Host(product, year, sys.platform, version, exe, "live_com_identity")
+    return Host(product, year, platform_name(), version, exe, "live_com_identity")
 
 def probe_session_file(path):
     """Read a native in-application diagnostic; treat it as user-supplied evidence."""
@@ -246,7 +251,7 @@ def probe_session_file(path):
 def choose(hosts, backend="auto", product="auto", year=None, platform=None):
     if backend not in BACKENDS or product not in ("auto", "autocad", "lt"):
         raise ValueError("Invalid backend/product preference")
-    platform = platform or sys.platform
+    platform = platform or platform_name()
     options = [h for h in hosts if product == "auto" or h.product == product]
     if year is not None:
         options = [h for h in options if h.year == year]
@@ -265,7 +270,7 @@ def choose(hosts, backend="auto", product="auto", year=None, platform=None):
 
 def publication_route(hosts, backend, product, year, experimental_lt, platform=None):
     """Keep the established COM entry point and require explicit LT opt-in."""
-    platform = platform or sys.platform
+    platform = platform or platform_name()
     if backend == "exchange" or product == "lt" or experimental_lt:
         if (backend, product, experimental_lt) != ("exchange", "lt", True):
             raise ValueError("Experimental LT requires --backend exchange --product lt --experimental-lt")
