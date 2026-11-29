@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Clarify the supported drafting scope and limitations in both READMEs, with illustrative L1–L5 task levels. Add lightweight scope assessment to the agent skill while preserving required evidence gates and distinguishing defects from feature requests.
+
 ## 1.2.0
 
 - Bound native AutoCAD jobs with timeouts, per-user locking, fault isolation and hash-verified checkpoints. Confirm the full product in the active COM session.
