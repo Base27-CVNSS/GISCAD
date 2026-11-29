@@ -62,3 +62,11 @@ Issue #7 记录了单一用户在 Windows、Python 3.14.2 上运行 V1.2.0 的�
 - Native PDF drivers, plot styles and fonts vary. The repair utility covers the known duplicate PDF catalog `PageMode` case. Other structural errors require review.
 - DXF interchange can lose custom entities, application metadata, external dependencies, or native behavior. Keep the original DWG and test a copy. LT users complete native save, reopen and plot inside AutoCAD LT.
 - Digital comparison tolerances are tied to the reviewed drawing contract. Engineering judgments, ambiguous annotations and visual readability need independent review.
+
+## Diagnostics / 诊断
+
+1. 在 Codex 或其他支持标准 `SKILL.md` 的 Agent 中，按其技能发现规则放入整个 Skill 目录。保持 `references` 相对路径。CLI 安装到 Agent 可以读取的独立 venv。用该解释器执行标准安装，Windows 完整版用 `python -m pip install "<skill_dir>[intake,autocad]"`，Linux 或纯 DXF 可用基础包或 `[intake]`。命令入口为 `python -m omnicad`。
+2. 运行 `python -m omnicad doctor --workspace . --year 2024`（以实际目标年份替换）。它试写并删除一个临时探针文件，报告模块是否存在、Poppler、注册和断路器。它不启动 CAD。目录不可写时换到有权限且长度合适的输出目录。模块存在仍需要真实解释器和窗口会话验证。
+3. 注册目标不符时，用 `build job.json drawing.dxf` 生成、用 `audit job.json drawing.dxf` 核对，再在所需 AutoCAD 版本中手动打开此 DXF。包含必须目视项目的 `audit` 可能返回 2。现场具备正确注册和实际运行身份时可重试原生发布，使用新输出目录保存每次证据。
+4. 若日志提示忙碌、代理异常、断路器或中断标记，先保留 DWG、PDF、DXF、worker 日志和检查点。只在确认 CAD 已恢复、没有残留写操作后，才由用户明确执行 `native-reset --confirm-host-reviewed`。收到失败的尚未验收的产物需保留原状态。
+5. 设计团队可通过候选包在新 venv 验证后再切换 Skill。RC1 与稳定版可通过恢复原 Skill 路径及解释器回滚。不同 Python、Agent 和 CAD 版本以各自测试记录为准。

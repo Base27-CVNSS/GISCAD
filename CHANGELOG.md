@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.1rc2
+
+- Isolate simulated platform discovery from the interpreter and its native file-lock implementation.
+- Resolve the exact AutoCAD document after every plot, including independent verification and publication without edit sampling. Preserve existing output when plotting or verification fails.
+- Add the `doctor` environment check and actionable COM version-conflict diagnostics.
+- Reject PDF crop boxes displaced from their media boxes, including equal-size crops.
+- Add reproducible synthetic benchmarks and isolated, experimental unit, entity and vector-PDF prototypes.
+
 ## 1.2.1rc1
 
 - #2 Read the effective AutoCAD COM registration before explicitly versioned native jobs. Report installation, registration and live-session evidence separately. Refuse release conflicts before drawing operations and preserve the input DXF.

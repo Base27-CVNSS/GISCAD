@@ -92,6 +92,8 @@ OmniCAD 是我为 Codex 开发的开源 AI CAD 自动绘图 Skill，结合可编
 
 ## 安装与快速开始
 
+先在独立 Python 3.10+ 环境安装。仅做 DXF 时可用基础包，PDF 核验加 `intake`，原生 DWG / PDF 另需 Windows 完整版 AutoCAD 与 `autocad`。安装后运行 `python -m omnicad doctor --workspace .`，检查解释器、依赖、输出目录、COM 注册与中断标记。见[排查步骤](references/install-v12.md#diagnostics--诊断)。
+
 **Codex 用户从这里开始。**
 
 1. 下载 [V1.2.0 Release 安装包](https://github.com/Haruhi764/OmniCAD-Skill/releases/tag/v1.2.0)，按[安装指南](references/install-v12.md)核对文件哈希。
