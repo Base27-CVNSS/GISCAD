@@ -12,7 +12,9 @@ from test_v12 import temp
 class PublicationTests(TestCase):
     def run_plot_case(self, verify, fail_plot=False):
         with temp() as temporary:
-            root = Path(temporary)
+            # AutoCAD.publish resolves its destination before using the proxy.
+            # Windows can return a short alias for the temporary directory.
+            root = Path(temporary).resolve()
             seed = root / "测试件.dxf"
             seed.write_bytes(b"original")
             out = root / "native"
