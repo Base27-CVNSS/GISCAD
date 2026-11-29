@@ -16,7 +16,7 @@
 
 OmniCAD is an open-source CAD automation skill for Codex, combining editable 2D DXF drafting, scoped drawing revisions and evidence-driven engineering QA (OQA). It can publish native DWG and PDF through supported full AutoCAD on Windows. Its Python DXF workflow does not require AutoCAD.
 
-[Quick start](#quick-start) · [Drawing portfolio](#drawing-portfolio) · [Evidence-driven engineering](#evidence-driven-engineering) · [Evidence index](references/evidence-index.md)
+[Quick start](#quick-start) · [Drawing portfolio](#drawing-portfolio) · [Evidence-driven engineering](#evidence-driven-engineering) · [Scope and limitations](#-scope-and-limitations) · [Evidence index](references/evidence-index.md)
 
 **V1.2.0** adds bounded native jobs, hash-verified checkpoints, acceptance profiles for five drawing disciplines, and page-by-page print comparison. See [installation and compatibility](references/install-v12.md).
 
@@ -77,6 +77,27 @@ These are implemented regression scenarios, not new performance claims. See the 
 - Mechanical drafting: stepped shafts, flanges, sections, keyways, chamfers and tolerances.
 - Scoped DXF revisions, comparisons and OQA checks.
 - Native DWG and PDF publication with supported Windows AutoCAD.
+
+## 📌 Scope and limitations
+
+> **Important | Read before use**
+>
+> OmniCAD is a 2D CAD drafting assistant for AI agents, not an autonomous engineering design system. It is best suited to tasks with a defined drawing target, dimensions and output format. Open-ended engineering design requires a reviewed design scheme and professional input.
+
+| Level | Typical task (illustrative quantities only) | Current scope |
+| :--- | :--- | :--- |
+| L1 · Basic | One simple part, one view, basic dimensions | 🟢 Priority for reliability |
+| L2 · Routine | 1–3 routine views, dimensioned redraws, layer organization, simple plans | 🟢 Recommended |
+| L3 · Combined | Multiple views, equipment layouts (e.g. 10–30 units), process diagrams | 🟡 Conditional; split when useful |
+| L4 · Complex | Interdependent construction sheets, large site layouts, specialist component libraries | 🟠 Exploratory; reliable delivery not promised |
+| L5 · Engineering design | Autonomous design from scratch, structural calculations, simulation, comprehensive code compliance | 🔴 Outside current scope |
+
+The quantities illustrate task scale; **they are not benchmarked capacity limits, success rates or delivery guarantees**. Complexity also depends on geometry, input completeness, discipline requirements and human involvement. Acceptance coverage for a drawing category does not establish autonomous design capability for that discipline.
+
+- **Inputs:** Provide clear references, key dimensions and units, target format, and the content to preserve or change. Do not invent missing critical parameters.
+- **Environment:** Model capability, agent platform, CAD version, permissions and plotting configuration affect outcomes. Other platforms and versions are not automatically validated; see [recorded validation](references/validation.md).
+- **Delivery:** First-pass success, fixed runtime and token usage are not guaranteed. Automated checks do not replace professional review; drawings for construction, manufacturing or engineering safety require qualified review.
+- **Feedback:** Drafting errors, runtime faults and inefficiencies within core scope remain defects to investigate. Out-of-scope requests are evaluated separately. Scope boundaries are not an excuse for existing defects.
 
 ## Quick start
 
