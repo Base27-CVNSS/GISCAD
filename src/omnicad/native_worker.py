@@ -17,7 +17,7 @@ def main():
         source = Path(request["source"])
         if digest(source) != request["source_sha256"]:
             raise ValueError("Source fingerprint changed before execution")
-        adapter = AutoCAD(expected_year=request.get("year"))
+        adapter = AutoCAD(expected_year=request.get("year"),unit_mm=request.get("model_unit_mm",1.))
         destination = Path(request["destination"])
         if request["operation"] == "publish":
             result = adapter.publish(source, destination, request.get("sheet"),

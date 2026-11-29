@@ -9,6 +9,12 @@ from test_v121 import ComError, registered
 
 
 class Connection(TestCase):
+    def test_identical_busy_error_only_retried_once(self):
+        with patch.object(backend, "session_identity", side_effect=ComError(-2147418111)) as probe, \
+                patch.object(backend.time,"sleep"), self.assertRaises(ComError):
+            backend.ready_identity(Mock())
+        self.assertEqual(probe.call_count,2)
+
     def test_implicit_version_never_launches_with_multiple_installed(self):
         client=Mock()
         inventory=[cap.Host("autocad",y,"win32") for y in (2023,2024,2027)]

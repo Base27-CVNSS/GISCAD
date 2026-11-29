@@ -1,6 +1,7 @@
 """Backend boundary and the opt-in AutoCAD Windows adapter."""
 from contextlib import contextmanager
 import logging
+import math
 import ntpath
 import re
 import time
@@ -19,16 +20,22 @@ class CadBackend(Protocol):
         """Return artifacts and independently verified capabilities."""
 
 
+def _transient_read(exc):
+    if isinstance(exc, AttributeError):
+        return "stale_proxy"
+    return "busy" if classify(exc) == "busy" else None
+
+
 def ready_identity(app):
     """Wait briefly for read-only COM startup queries. Never replay a CAD write."""
-    for attempt in range(12):
+    for attempt in range(2):
         try:
             host = session_identity(app)
             if host.product == "autocad":
                 _ = app.Documents.Count
             return host
         except Exception as exc:
-            if classify(exc) != "busy" or attempt == 11:
+            if classify(exc) != "busy" or attempt == 1:
                 raise
             time.sleep(.35)
 
@@ -84,15 +91,17 @@ def active(app, expected):
         return True
 
     last = None
+    previous_state = None
     for _ in range(15):
+        read_failure = None
         try:
             candidate = app.ActiveDocument
             if matches(candidate):
                 return candidate
         except Exception as exc:
-            if classify(exc) != "busy" and not isinstance(exc, AttributeError):
+            if not _transient_read(exc):
                 raise
-            last = exc
+            read_failure = exc
         try:
             documents = app.Documents
             for index in range(documents.Count):
@@ -101,11 +110,17 @@ def active(app, expected):
                     if matches(candidate):
                         return candidate
                 except AttributeError as exc:
-                    last = exc
+                    read_failure = exc
         except Exception as exc:
-            if classify(exc) != "busy" and not isinstance(exc, AttributeError):
+            if not _transient_read(exc):
                 raise
-            last = exc
+            read_failure = exc
+        state = _transient_read(read_failure) if read_failure else None
+        if read_failure is not None:
+            last = read_failure
+            if state == previous_state:
+                break
+        previous_state = state
         time.sleep(.4)
     raise RuntimeError(f"Could not bind exact AutoCAD document {expected.name}") from last
 
@@ -113,15 +128,18 @@ def active(app, expected):
 def open_exact(app,path):
     # Closing the last drawing can invalidate the collection briefly. Retry
     # resolving the method, not invoking an open that may already have succeeded.
-    for i in range(12):
+    previous_state = None
+    for i in range(3):
         try:
             method=app.Documents.Open
             break
         except Exception as exc:
-            if not isinstance(exc, AttributeError) and classify(exc) != "busy":
+            state = _transient_read(exc)
+            if not state:
                 raise
-            if i==11:
+            if i==2 or state==previous_state:
                 raise RuntimeError("AutoCAD Documents.Open is unavailable") from exc
+            previous_state = state
             time.sleep(.4)
     method(str(path.resolve()),False)
     return active(app,path)
@@ -191,6 +209,7 @@ EDITABLE_KINDS = {"AcDbLine", "AcDbCircle", "AcDbArc", "AcDbPolyline", "AcDbText
 
 def _edit_inputs(c, rebind):
     """Resolve read-only COM access before creating a selection set or editing."""
+    previous_state = None
     for attempt in range(3):
         try:
             selection_sets = c.SelectionSets
@@ -203,18 +222,21 @@ def _edit_inputs(c, rebind):
                     candidates[kind] = entity
             return selection_sets, candidates
         except Exception as exc:
-            retryable = isinstance(exc, AttributeError) or classify(exc) == "busy"
-            if not retryable or rebind is None or attempt == 2:
+            state = _transient_read(exc)
+            if not state or rebind is None or attempt == 2 or state == previous_state:
                 raise
+            previous_state = state
             time.sleep(.35)
             c = rebind()
 
 
-def edit_samples(c, *, rebind=None):
+def edit_samples(c, *, rebind=None, unit_mm=1.):
     from pythoncom import VT_ARRAY, VT_DISPATCH, VT_R8
     from win32com.client import VARIANT
 
     point = lambda x: VARIANT(VT_ARRAY | VT_R8, (x, 0., 0.))
+    distance = .5 / unit_mm
+    tolerance = 1e-5 / unit_mm
     verified = {}
     selection_sets, candidates = _edit_inputs(c, rebind)
     pick = selection_sets.Add("OmniCADVerification_" + uuid4().hex)
@@ -233,14 +255,25 @@ def edit_samples(c, *, rebind=None):
                 finally:
                     e.TextString = previous
                 ok = ok and e.TextString == previous
+            elif unit_mm != 1. and kind in {"AcDbRotatedDimension","AcDbAlignedDimension"}:
+                # Native text placement is a measurable editable property.
+                # Dimension bounding boxes can be recomputed by AutoCAD.
+                previous = tuple(e.TextPosition)
+                changed = (previous[0]+distance,*previous[1:])
+                e.TextPosition = VARIANT(VT_ARRAY | VT_R8, changed)
+                try:
+                    ok = math.dist(e.TextPosition,changed)<tolerance
+                finally:
+                    e.TextPosition = VARIANT(VT_ARRAY | VT_R8, previous)
+                ok = ok and math.dist(e.TextPosition,previous)<tolerance
             else:
                 previous = e.GetBoundingBox()[0][0]
-                e.Move(point(0), point(.5))
+                e.Move(point(0), point(distance))
                 try:
-                    ok = abs(e.GetBoundingBox()[0][0]-previous-.5) < 1e-5
+                    ok = abs(e.GetBoundingBox()[0][0]-previous-distance) < tolerance
                 finally:
-                    e.Move(point(.5), point(0))
-                ok = ok and abs(e.GetBoundingBox()[0][0]-previous) < 1e-5
+                    e.Move(point(distance), point(0))
+                ok = ok and abs(e.GetBoundingBox()[0][0]-previous) < tolerance
             if not ok:
                 raise RuntimeError(f"Native edit and restore failed: {kind}")
             verified[kind] = e.Handle
@@ -297,8 +330,9 @@ def owned_documents(app):
 class AutoCAD:
     """AutoCAD is launched/attached only when this adapter is invoked explicitly."""
 
-    def __init__(self, expected_year=None):
+    def __init__(self, expected_year=None, unit_mm=1.):
         self.expected_year = expected_year
+        self.unit_mm = unit_mm
 
     def publish(self,seed,destination,sheet,verify_native=False):
         destination=destination.resolve()
@@ -337,7 +371,8 @@ class AutoCAD:
                     copy_new(raw,pdf)
             if verify_native:
                 c=active(app,dwg)
-                output["edit_samples"] = edit_samples(c, rebind=lambda: active(app,dwg))
+                options={"unit_mm":self.unit_mm} if self.unit_mm!=1. else {}
+                output["edit_samples"] = edit_samples(c, rebind=lambda: active(app,dwg), **options)
                 c=active(app,dwg)
                 paths.remove(dwg)
                 c.Close(False)

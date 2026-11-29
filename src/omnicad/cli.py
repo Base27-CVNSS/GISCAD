@@ -10,7 +10,7 @@ from xml.etree.ElementTree import ParseError
 
 import ezdxf
 
-from . import acceptance, capabilities, diagnostic, exchange, supervisor, dxf, intake, intent, mechanical, oqa, pdfquality, records
+from . import acceptance, capabilities, diagnostic, exchange, supervisor, dxf, intake, intent, mechanical, oqa, pdfquality, records, units
 from .formal import internal_notes
 from .manifest import load
 from .paper import check_pdf, preview
@@ -351,6 +351,7 @@ def run(a):
         try:
             output,execution=supervisor.execute({"operation":"publish","source":str(a.drawing),
                 "destination":str(a.new_directory),"year":host.year,"sheet":job.get("sheet"),
+                "model_unit_mm":units.MM[job["units"]],
                 "job_sha256":records.digest(a.job),"verify_native":a.verify_native},
                 a.native_state,a.native_timeout,a.native_budget)
         except capabilities.VersionConflict as exc:

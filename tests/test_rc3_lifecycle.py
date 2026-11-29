@@ -1,8 +1,9 @@
 """Fault injection around actual AutoCAD orchestration, with a fake document collection."""
 from pathlib import Path
 from types import SimpleNamespace
+import sys
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from omnicad import backend
 from test_v12 import temp
@@ -90,6 +91,31 @@ class Document:
 
 
 class Lifecycle(TestCase):
+    def test_non_mm_dimension_sample_uses_verified_text_position_and_restores(self):
+        class Dim:
+            ObjectName="AcDbRotatedDimension"
+            Handle="A4"
+            values=[]
+            @property
+            def TextPosition(self):
+                return self.values[-1] if self.values else (2.,3.,0.)
+            @TextPosition.setter
+            def TextPosition(self,value):
+                self.values.append(value)
+            Move=Mock(side_effect=AssertionError("dimension bounding box may be recomputed"))
+        dim=Dim()
+        model=SimpleNamespace(Count=1,Item=lambda _:dim)
+        pick=Mock(Count=1)
+        doc=SimpleNamespace(SelectionSets=Mock(),ModelSpace=model)
+        doc.SelectionSets.Add.return_value=pick
+        modules={"pythoncom":SimpleNamespace(VT_ARRAY=1,VT_DISPATCH=2,VT_R8=4),
+                 "win32com.client":SimpleNamespace(VARIANT=lambda _,value:value)}
+        with patch.dict(sys.modules,modules):
+            self.assertEqual(backend.edit_samples(doc,unit_mm=1000.),{"AcDbRotatedDimension":"A4"})
+        self.assertEqual(dim.values,[(2.0005,3.,0.),(2.,3.,0.)])
+        dim.Move.assert_not_called()
+        pick.Delete.assert_called_once()
+
     def exercise(self, failure, operation="publish", cleanup_error=False):
         with temp() as t:
             root = Path(t).resolve()
