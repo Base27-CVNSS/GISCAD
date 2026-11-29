@@ -20,7 +20,17 @@ DOMAINS = {
     "food-process": ("equipment", "flow", "labels", "sequence"),
     "workshop-layout": ("walls", "openings", "axes", "dimensions", "equipment", "routes", "schedule"),
 }
-MODES = {"light": 0, "standard": 1, "full": 2}
+MODES = {"light": 0, "lite": 0, "standard": 1, "full": 2, "advanced": 2, "auto": None}
+
+
+def choose_depth(mode, model_count, domain, job, contract, pdf, publication):
+    if mode != "auto":
+        return MODES[mode]
+    if model_count >= 1000 or publication or (contract and pdf):
+        return 2
+    if pdf or contract or (job and job.get("sheet")) or domain in {"architecture", "civil", "workshop-layout"}:
+        return 1
+    return 0
 OPAQUE = {"IMAGE", "PDFUNDERLAY", "ACAD_PROXY_ENTITY", "DWFUNDERLAY", "DGNUNDERLAY"}
 
 
@@ -211,25 +221,34 @@ def inspect(drawing, mode="light", domain="general", job=None, contract=None, pd
     t=perf_counter()
     doc=ezdxf.readfile(drawing)
     model=doc.modelspace()
-    checks=doc.audit()
-    rows=[_row("dxf_integrity","automated","failed" if checks.errors or checks.fixes else "passed",
-               {"errors":len(checks.errors),"fixes":len(checks.fixes),"model_units":doc.units})]
-    type_counts=Counter(e.dxftype() for e in model)
+    # ezdxf audit can repair the in-memory document. Run it exactly once so
+    # neither integrity nor manifest checks lose evidence of those repairs.
+    result=dxf.audit(doc,job) if job else None
+    if result is None:
+        checks=doc.audit()
+        errors,fixes=len(checks.errors),len(checks.fixes)
+        type_counts=Counter(e.dxftype() for e in model)
+        notes=internal_notes(doc)
+    else:
+        errors,fixes=result["audit_errors"],result["audit_fixes"]
+        type_counts=result["entity_types"]
+        notes=result["internal_notes"]
+    rows=[_row("dxf_integrity","automated","failed" if errors or fixes else "passed",
+               {"errors":errors,"fixes":fixes,"model_units":doc.units})]
     opaque=sorted(set(type_counts)&OPAQUE)
     rows.append(_row("model_entities","automated","failed" if not model or opaque else "passed",
                      {"types":dict(type_counts),"opaque_types":opaque}))
-    notes=internal_notes(doc)
     rows.append(_row("formal_text","automated","failed" if notes else "passed",notes))
-    depth=MODES[mode]
-    if depth:
-        if job:
-            result=dxf.audit(doc,job)
-            rows.append(_row("manifest_geometry","automated","passed" if records.clean(result) else "failed",result))
-            scope=records.trace(job,result,{"dxf":records.digest(drawing)})
-            rows.extend(_row("requirement:"+r["id"],"manual","unverified",r["statement"])
-                        for r in scope["requirements"] if r["scope"] in {"required","undecided"} and
-                        r["state"] in {"undecided","review_needed"})
+    depth=choose_depth(mode,len(model),domain,job,contract,pdf,publication)
+    if result is not None:
+        rows.append(_row("manifest_geometry","automated","passed" if records.clean(result) else "failed",result))
+        scope=records.trace(job,result,{"dxf":records.digest(drawing)})
+        rows.extend(_row("requirement:"+r["id"],"manual","unverified",r["statement"])
+                    for r in scope["requirements"] if r["scope"] in {"required","undecided"} and
+                    r["state"] in {"undecided","review_needed"})
+    if depth or contract:
         rows.extend(_known_parts(doc,contract or {},domain))
+    if depth:
         symbols=[]
         for layout in doc.layouts:
             for e in layout:
@@ -266,7 +285,8 @@ def inspect(drawing, mode="light", domain="general", job=None, contract=None, pd
         if not pdf and job and "pdf" in job.get("required_formats",[]):
             rows.append(_row("pdf_structure","automated","unverified","Requested PDF was not supplied"))
     states=Counter(r["state"] for r in rows)
-    return {"mode":mode,"domain":domain,"rows":rows,"coverage":dict(states),
+    return {"mode":mode,"execution_depth":("lite","standard","advanced")[depth],
+            "domain":domain,"rows":rows,"coverage":dict(states),
             "verified_fraction":{"passed":states["passed"],"checks":len(rows)},
             "timing_seconds":round(perf_counter()-t,4),"model_calls":0,
             "tokens":None,"supplied_resource_metrics":resource_metrics}

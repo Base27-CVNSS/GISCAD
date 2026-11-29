@@ -2,6 +2,7 @@
 from argparse import ArgumentParser
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from zipfile import BadZipFile
@@ -25,6 +26,7 @@ def parser():
     q=s.add_parser("build",help="Create a new native-entity DXF from an explicit manifest")
     q.add_argument("job",type=Path)
     q.add_argument("output",type=Path)
+    q.add_argument("--checkpoint",type=Path,help="Save a build proof or reuse its exact recorded DXF")
     q=s.add_parser("audit",help="Compare a DXF with its manifest and report requirement coverage")
     q.add_argument("job",type=Path)
     q.add_argument("drawing",type=Path)
@@ -118,6 +120,15 @@ def parser():
     q=s.add_parser("repair-pdf",help="Check and repair the supported AutoCAD PageMode defect to a new file")
     q.add_argument("source",type=Path)
     q.add_argument("output",type=Path)
+    q=s.add_parser("pdf-compare",help="Compare vector paths using reviewed PDF page coordinates")
+    q.add_argument("reference",type=Path)
+    q.add_argument("generated",type=Path)
+    q.add_argument("controls",type=Path,help="JSON reference/generated control points and tolerance_pt")
+    q.add_argument("new_directory",type=Path)
+    q.add_argument("--reference-page",type=int,default=1)
+    q.add_argument("--generated-page",type=int,default=1)
+    q.add_argument("--method",choices=("similarity","affine"),default="similarity")
+    q.add_argument("--crop",nargs=4,type=float,metavar=("LEFT","BOTTOM","RIGHT","TOP"))
     return p
 
 
@@ -209,6 +220,39 @@ def run(a):
         if result["state"]=="unchanged":
             records.copy_new(a.source,a.output)
         return result|{"output":str(a.output)},0
+    if command=="pdf-compare":
+        from . import reference_pdf
+        if min(a.reference_page,a.generated_page)<1:
+            raise ValueError("PDF page numbers start at one")
+        hashes={"reference":records.digest(a.reference),"generated":records.digest(a.generated),
+                "controls":records.digest(a.controls)}
+        reference=reference_pdf.extract(a.reference,a.reference_page-1)
+        generated=reference_pdf.extract(a.generated,a.generated_page-1)
+        result={"inputs_sha256":hashes,"method":a.method,"drawing_accepted":False,
+                "reference":reference["classification"],"generated":generated["classification"],
+                "unsupported":{"reference":reference["unsupported"],"generated":generated["unsupported"]}}
+        if reference["paths"] and generated["paths"]:
+            controls=json_input(a.controls)
+            tolerance=controls["tolerance_pt"]
+            mapping,residual=reference_pdf.register(controls["reference"],controls["generated"],tolerance,a.method)
+            result.update(reference_pdf.differences(reference,generated,mapping,tolerance),
+                          control_max_residual_pt=residual,transform=mapping)
+        if hashes!={key:records.digest(path) for key,path in
+                    (("reference",a.reference),("generated",a.generated),("controls",a.controls))}:
+            raise ValueError("PDF comparison inputs changed while reading")
+        a.new_directory.mkdir()
+        if "transform" in result:
+            reference_pdf.overlay_png(reference["paths"],generated["paths"],mapping,a.new_directory/"overlay.png")
+            if a.crop:
+                reference_pdf.overlay_png(reference["paths"],generated["paths"],mapping,
+                                          a.new_directory/"detail.png",a.crop)
+        else:
+            result["next_step"]="Use raster preview for review. No vector comparison is available for these pages."
+            if shutil.which("pdftoppm"):
+                preview(a.reference,a.new_directory/"reference-page.png",page=a.reference_page)
+                preview(a.generated,a.new_directory/"generated-page.png",page=a.generated_page)
+        records.write_json(a.new_directory/"differences.json",result)
+        return result,2
     if command=="intake":
         content=intake.inspect(a.source,a.cache)
         return (content if a.full else {"cache_hit":content["cache_hit"],"cache_file":content["path"],
@@ -248,12 +292,24 @@ def run(a):
     if command=="build":
         if a.output.suffix.lower()!=".dxf":
             raise ValueError("build writes DXF only")
+        checkpoint = records.drawing_checkpoint(job,a.output) if a.checkpoint else None
+        if a.checkpoint and a.checkpoint.exists():
+            prior=json_input(a.checkpoint)
+            if (prior.get("inputs")!=checkpoint or not a.output.is_file()
+                    or prior.get("sha256")!=records.digest(a.output) or not records.clean(prior["qa"])):
+                raise ValueError("Build checkpoint inputs, evidence or DXF changed. Preserve the files and use a new output and checkpoint.")
+            return {"output":str(a.output),"sha256":prior["sha256"],"qa":prior["qa"],"reused":True},0
+        if a.checkpoint and (a.checkpoint.suffix.lower()!=".json" or not a.checkpoint.parent.is_dir()):
+            raise ValueError("Use a new JSON checkpoint in an existing directory")
         doc=dxf.build(job)
         qa=dxf.audit(doc,job)
         if not records.clean(qa):
             return {"qa":qa,"saved":False},2
         dxf.save_new(doc,a.output)
-        return {"output":str(a.output),"sha256":records.digest(a.output),"qa":qa},0
+        fingerprint=records.digest(a.output)
+        if a.checkpoint:
+            records.write_json(a.checkpoint,{"inputs":checkpoint,"sha256":fingerprint,"qa":qa})
+        return {"output":str(a.output),"sha256":fingerprint,"qa":qa,"reused":False},0
     if a.drawing.suffix.lower()!=".dxf":
         raise ValueError("Expected DXF; use read-dwg for trusted DWG inputs")
     if command=="audit":

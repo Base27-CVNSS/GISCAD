@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.1rc3
+
+- Track and clean up task-owned AutoCAD documents from the first open through publication and DXF readback. Preserve the first exception, and log cleanup failures and retain artifacts.
+- Prefer the installed release's verified COM ProgID for explicit years. Confirm its live product, release, and executable. Keep the existing compatible base route and refuse ambiguous binding before changing a drawing.
+- Provide shareable `doctor` output and an opt-in running-session probe that never launches AutoCAD.
+- Add DXF build checkpoints and versioned intake caches. Audit the DXF database once per OQA invocation and accelerate text overlap detection. Add Lite, Standard, Advanced, and automatic execution depth.
+- Add manifest v2 model and dimension display units with millimetre paper, alongside native DXF ellipse, spline, leader, multi-ring pattern hatch, and TEXT placement controls.
+- Add review-only vector PDF comparison with similarity or affine controls, holdout checks, reported unsupported operators, vector differences, and PNG overlays. MLEADER and cross-version native assurance remain gated.
+
 ## 1.2.1rc2
 
 - Isolate simulated platform discovery from the interpreter and its native file-lock implementation.

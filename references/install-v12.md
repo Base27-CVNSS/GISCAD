@@ -70,3 +70,11 @@ Issue #7 记录了单一用户在 Windows、Python 3.14.2 上运行 V1.2.0 的�
 3. 注册目标不符时，用 `build job.json drawing.dxf` 生成、用 `audit job.json drawing.dxf` 核对，再在所需 AutoCAD 版本中手动打开此 DXF。包含必须目视项目的 `audit` 可能返回 2。现场具备正确注册和实际运行身份时可重试原生发布，使用新输出目录保存每次证据。
 4. 若日志提示忙碌、代理异常、断路器或中断标记，先保留 DWG、PDF、DXF、worker 日志和检查点。只在确认 CAD 已恢复、没有残留写操作后，才由用户明确执行 `native-reset --confirm-host-reviewed`。收到失败的尚未验收的产物需保留原状态。
 5. 设计团队可通过候选包在新 venv 验证后再切换 Skill。RC1 与稳定版可通过恢复原 Skill 路径及解释器回滚。不同 Python、Agent 和 CAD 版本以各自测试记录为准。
+
+## RC3 diagnosis and rollback
+
+- Keep an independent virtual environment and one active Skill directory per Agent. With an installed wheel, use `python -m pip install "omnicad_skill-1.2.1rc3-py3-none-any.whl[intake,autocad]"` on Windows when native CAD is needed. Other OSes can use the base package or `[intake]`. Run the same interpreter in the Agent's allowed project directory.
+- `python -m omnicad doctor --workspace . --year 2023` prints a shareable summary. Add `--probe-running` only to read a discoverable COM instance in your current Windows session. The default leaves COM untouched. The probe reports ROT visibility rather than every running process.
+- An explicit year prefers a versioned ProgID after matching its executable to the installed inventory. The live version and executable must match. If no route or live identity can be verified, preserve the input DXF and open a copy in the intended AutoCAD. The base ProgID remains available under the existing conservative registration checks.
+- If the destination is in use or denied, close the specific drawing or reader holding the file, then use an existing writable parent and a new output name. Quote paths containing spaces or Chinese text. Never discard an unreviewed native state marker after a timeout.
+- To roll back, switch the active Skill directory and interpreter to RC2. In the isolated candidate environment, `python -m pip uninstall omnicad-skill` removes the CLI distribution without touching drawings or Agent configuration. Reinstall the preserved RC2 wheel if maintaining that environment. Use the [RC3 evidence boundaries](rc3-workflows.md) before asserting compatibility.

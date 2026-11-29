@@ -98,6 +98,10 @@ def version_registration(year):
 
 def require_registered_year(year, registration=None):
     if year is None:
+        full = {h.year for h in installed_windows() if h.product == "autocad" and h.year is not None}
+        if len(full)>1:
+            raise VersionConflict("Multiple full AutoCAD releases are installed. Select a release with --year "
+                                  "or open the preserved DXF manually.")
         return None
     specific = version_registration(year)
     if specific and specific.status == "identified" and specific.year == year:

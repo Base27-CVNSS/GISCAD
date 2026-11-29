@@ -35,9 +35,17 @@ def nonempty(value, at):
 
 def validate(data):
     from .annotations import TYPES, validate as validate_annotation
+    from . import primitives
 
-    if data.get("version") != 1 or data.get("units") != "mm":
-        raise InvalidJob("Expected manifest version 1 and units mm")
+    from .units import MM, model_tolerance
+    version = data.get("version")
+    if type(version) is not int or version not in (1, 2):
+        raise InvalidJob("Expected manifest version 1 or 2")
+    model = data.get("units")
+    display = data.get("display_units", model)
+    if (not isinstance(model, str) or model not in MM or not isinstance(display, str) or display not in MM
+            or (version == 1 and (model != "mm" or display != "mm"))):
+        raise InvalidJob("Manifest v1 uses mm. Manifest v2 supports mm, cm, m, in and ft.")
     formats=data.get("required_formats",["dxf"])
     if not isinstance(formats,list) or not formats or set(formats)-{"dxf","dwg","pdf"}:
         raise InvalidJob("required_formats must contain dxf, dwg or pdf")
@@ -45,7 +53,8 @@ def validate(data):
         raise InvalidJob("PDF delivery requires a sheet")
     for field in ("title", "drawing_id"):
         nonempty(data[field], field)
-    tolerance = number(data.get("tolerance_mm", 0.01), "tolerance_mm", 0)
+    number(data.get("tolerance_mm", 0.01), "tolerance_mm", 0)
+    tolerance = model_tolerance(data)
     layers = data["layers"]
     if not isinstance(layers, dict) or not layers:
         raise InvalidJob("At least one named layer is required")
@@ -65,17 +74,22 @@ def validate(data):
             raise InvalidJob(f"{name}: unsupported linetype")
     nonempty(data.get("font", "Arial.ttf"), "font")
     entities = {}
+    kinds = KINDS | TYPES.keys()
+    if version == 2:
+        kinds |= primitives.TYPES.keys()
     for entity in data["entities"]:
         key = nonempty(entity["id"], "entity id")
         if len(key.encode("utf8")) > 200:
             raise InvalidJob(f"{key}: identifier too long for XDATA")
-        if key in entities or entity["type"] not in (KINDS | TYPES.keys()) or entity["layer"] not in layers:
+        if key in entities or entity["type"] not in kinds or entity["layer"] not in layers:
             raise InvalidJob(f"{key}: duplicate ID, invalid entity type or unknown layer")
         nonempty(entity["source"], f"{key}.source")
         entities[key] = entity
         kind = entity["type"]
         if kind in TYPES:
             validate_annotation(entity, tolerance)
+        elif kind in primitives.TYPES:
+            primitives.validate(entity, tolerance)
         elif kind in {"line", "linear_dimension"}:
             a, b = (point(entity[k], f"{key}.{k}") for k in ("start", "end"))
             if math.dist(a,b) <= tolerance:
@@ -109,6 +123,10 @@ def validate(data):
             point(entity["insert"], key)
             nonempty(entity["text"], key)
             number(entity["height"],key,0)
+            if version == 2:
+                primitives.validate_text(entity)
+            elif {"rotation","oblique","align"} & entity.keys():
+                raise InvalidJob("TEXT rotation, oblique and alignment require manifest v2")
     req_ids = set()
     for req in data["requirements"]:
         key = nonempty(req["id"], "requirement id")

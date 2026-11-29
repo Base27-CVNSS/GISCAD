@@ -82,6 +82,8 @@ These are implemented regression scenarios, not new performance claims. See the 
 
 Use a dedicated Python 3.10+ environment. Install the base package for DXF, add `intake` for PDF checks, and add `autocad` when using a licensed full Windows AutoCAD for native DWG and plotting. Run `python -m omnicad doctor --workspace .` before the first native job. See the [installation and diagnostics guide](references/install-v12.md).
 
+The RC3 candidate adds hash-checked DXF resume, manifest v2 units and editable entities, and review-only vector PDF comparison. See the [RC3 usage and evidence boundaries](references/rc3-workflows.md).
+
 **Using Codex? Start here.**
 
 1. Download the [V1.2.0 release ZIP](https://github.com/Haruhi764/OmniCAD-Skill/releases/tag/v1.2.0) and verify its checksum using the [installation guide](references/install-v12.md).

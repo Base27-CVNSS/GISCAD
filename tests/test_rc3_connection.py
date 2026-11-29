@@ -9,6 +9,14 @@ from test_v121 import ComError, registered
 
 
 class Connection(TestCase):
+    def test_implicit_version_never_launches_with_multiple_installed(self):
+        client=Mock()
+        inventory=[cap.Host("autocad",y,"win32") for y in (2023,2024,2027)]
+        with patch.object(cap,"installed_windows",return_value=inventory), \
+                self.assertRaisesRegex(cap.VersionConflict,"--year"):
+            backend._connect(client,None)
+        self.assertEqual(client.mock_calls,[])
+
     def test_exact_registry_with_three_installed_releases(self):
         hosts = [cap.Host("autocad", y, "win32", executable=registered(y).executable)
                  for y in (2023, 2024, 2027)]

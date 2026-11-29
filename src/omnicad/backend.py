@@ -278,7 +278,7 @@ def owned_documents(app):
                 open_documents = [docs.Item(index) for index in range(docs.Count)]
                 break
             except Exception as exc:
-                if attempt or classify(exc) != "busy":
+                if attempt or (classify(exc) != "busy" and not isinstance(exc, AttributeError)):
                     errors.append(exc)
                     break
                 time.sleep(.35)

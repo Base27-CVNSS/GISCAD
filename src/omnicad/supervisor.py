@@ -79,7 +79,7 @@ def backend_fingerprint():
     """Invalidate native reuse when code affecting native publication changes."""
     root=Path(__file__).resolve().parent
     names=("backend.py","capabilities.py","native_worker.py","supervisor.py",
-           "dxf.py","records.py","pdfquality.py")
+           "dxf.py","records.py","pdfquality.py","manifest.py","primitives.py","units.py")
     return _fingerprint({name:digest(root/name) for name in names})
 
 
@@ -190,7 +190,7 @@ def execute(request, state=None, timeout=180, budget=None, runner=None, global_s
             # The worker identifies this before creating an output directory,
             # opening a drawing, or performing any write. Leave any existing
             # circuit alone and do not create a new one for a version refusal.
-            if reason == "version_conflict" and request.get("year") is not None and not destination.exists():
+            if reason == "version_conflict" and not destination.exists():
                 pending.unlink()
                 message = response.get("error", str(exc))
                 raise VersionConflict(message) from exc
