@@ -351,8 +351,8 @@ class AutoCAD:
             c = active(app, dwg)
             # Keep a work document open while reopening the persisted DWG.
             open_exact(app, work)
-            paths.remove(dwg)
             c.Close(False)
+            paths.remove(dwg)
             paths.add(dwg)
             c = open_exact(app, dwg)
             count = c.ModelSpace.Count
@@ -374,8 +374,8 @@ class AutoCAD:
                 options={"unit_mm":self.unit_mm} if self.unit_mm!=1. else {}
                 output["edit_samples"] = edit_samples(c, rebind=lambda: active(app,dwg), **options)
                 c=active(app,dwg)
-                paths.remove(dwg)
                 c.Close(False)
+                paths.remove(dwg)
                 paths.add(dwg)
                 c = open_exact(app,dwg)
                 if sheet:

@@ -3,6 +3,7 @@
 ## 1.2.1rc3
 
 - Track and clean up task-owned AutoCAD documents from the first open through publication and DXF readback. Preserve the first exception, and log cleanup failures and retain artifacts.
+- Keep a task-owned DWG in cleanup tracking until `Close(False)` succeeds at either reopen. If Close raises, cleanup checks the live document collection before attempting to close any remaining task-owned tab.
 - Prefer the installed release's verified COM ProgID for explicit years. Confirm its live product, release, and executable. Keep the existing compatible base route and refuse ambiguous binding before changing a drawing.
 - Provide shareable `doctor` output and an opt-in running-session probe that never launches AutoCAD.
 - Add DXF build checkpoints and versioned intake caches. Audit the DXF database once per OQA invocation and accelerate text overlap detection. Add Lite, Standard, Advanced, and automatic execution depth.

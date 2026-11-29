@@ -91,6 +91,84 @@ class Document:
 
 
 class Lifecycle(TestCase):
+    def exercise_close(self, close_state, *, after_edit=False):
+        with temp() as t:
+            root = Path(t).resolve()
+            seed = root / "seed.dxf"
+            seed.write_bytes(b"original")
+            out = root / "out"
+            dwg = out / "drawing.dwg"
+            cad = CAD(root, "unused")
+            close = Document.Close
+            failure = AttributeError("stale Close proxy") if close_state == "stale" else RuntimeError("close failure")
+            attempts = []
+            trigger = 2 if after_edit else 1
+
+            def close_with_fault(document, save):
+                if document.FullName == str(dwg):
+                    attempts.append(document)
+                    if len(attempts) == trigger and close_state != "success":
+                        if close_state == "already_closed":
+                            close(document, save)
+                        if close_state == "stale":
+                            index = cad.documents.index(document)
+                            cad.documents[index] = Document(cad, dwg)
+                        raise failure
+                    if len(attempts) > trigger and close_state == "persistent":
+                        raise OSError("cleanup Close failure")
+                close(document, save)
+
+            with patch.object(Document, "Close", close_with_fault), \
+                    patch.object(backend, "connect", return_value=cad), \
+                    patch.object(backend, "layout_to_pdf", return_value="A1"), \
+                    patch.object(backend, "session_identity", return_value=SimpleNamespace(report=lambda: {})), \
+                    patch.object(backend, "edit_samples", return_value={"AcDbLine": "1"}), \
+                    patch("omnicad.pdfquality.repair_plot"), \
+                    patch.object(backend.logging, "warning") as warning:
+                adapter = backend.AutoCAD()
+                if close_state == "success":
+                    result = adapter.publish(seed, out, {"size_mm": [841, 594]}, verify_native=True)
+                    self.assertTrue(result["editable_reopened"])
+                    self.assertTrue((out / "independent.pdf").is_file())
+                else:
+                    with self.assertRaises(type(failure)) as raised:
+                        adapter.publish(seed, out, {"size_mm": [841, 594]}, verify_native=True)
+                    self.assertIs(raised.exception, failure)
+                if close_state == "persistent":
+                    warning.assert_called_once()
+                    self.assertIn("cleanup Close failure", str(warning.call_args.args[1]))
+                    self.assertEqual([d.FullName for d in cad.documents], [cad.original.FullName, str(dwg)])
+                else:
+                    warning.assert_not_called()
+                    self.assertEqual(cad.documents, [cad.original])
+            expected = 2 if close_state == "success" else trigger + (close_state != "already_closed")
+            self.assertEqual(len(attempts), expected)
+            if close_state == "stale":
+                self.assertIsNot(attempts[-1], attempts[-2])
+            self.assertNotIn("close:user.dwg", cad.events)
+            self.assertEqual(cad.events.count("save:drawing.dwg"), 1)
+            self.assertEqual(dwg.read_bytes(), b"saved")
+            self.assertEqual(seed.read_bytes(), b"original")
+            if after_edit or close_state == "success":
+                self.assertEqual((out / "sheet.pdf").read_bytes(), b"%PDF-test")
+
+    def test_close_success_reopens_and_cleans_up(self):
+        self.exercise_close("success")
+
+    def test_close_failure_at_either_reopen_is_cleaned_up(self):
+        for after_edit in (False, True):
+            with self.subTest(after_edit=after_edit):
+                self.exercise_close("transient", after_edit=after_edit)
+
+    def test_persistent_close_failure_preserves_primary_error_and_files(self):
+        self.exercise_close("persistent", after_edit=True)
+
+    def test_close_applied_before_error_is_not_replayed(self):
+        self.exercise_close("already_closed")
+
+    def test_cleanup_binds_fresh_proxy_after_close_error(self):
+        self.exercise_close("stale", after_edit=True)
+
     def test_non_mm_dimension_sample_uses_verified_text_position_and_restores(self):
         class Dim:
             ObjectName="AcDbRotatedDimension"
