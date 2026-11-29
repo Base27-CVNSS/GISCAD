@@ -38,7 +38,10 @@ jobs:
             cat "$log"
           else
             cat "$log"
-            detail="$(tail -c 7500 "$log")"
+            detail="$(sed -n '/^FAIL: \|^ERROR: /,$p' "$log" | head -c 3500)"
+            if [ -z "$detail" ]; then
+              detail="$(tail -c 3500 "$log")"
+            fi
             detail="${detail//%/%25}"
             detail="${detail//$'\r'/%0D}"
             detail="${detail//$'\n'/%0A}"
