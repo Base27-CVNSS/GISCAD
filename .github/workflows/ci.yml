@@ -30,6 +30,20 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y poppler-utils
       - run: python -m pip install ".[intake]"
-      - run: python -m unittest discover -s tests -v
+      - name: Run regression tests
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/omnicad-unittest.log"
+          if python -m unittest discover -s tests -v > "$log" 2>&1; then
+            cat "$log"
+          else
+            cat "$log"
+            detail="$(tail -c 7500 "$log")"
+            detail="${detail//%/%25}"
+            detail="${detail//$'\r'/%0D}"
+            detail="${detail//$'\n'/%0A}"
+            echo "::error title=Python regression failure::$detail"
+            exit 1
+          fi
       - run: python -m compileall -q src prototypes
       - run: python -m omnicad --help
