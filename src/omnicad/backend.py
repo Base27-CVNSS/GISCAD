@@ -4,10 +4,11 @@ import sys
 import time
 from pathlib import Path
 from typing import Protocol
+from uuid import uuid4
 
 from .dxf import LAYOUT
 from .records import copy_new, digest
-from .capabilities import session_identity
+from .capabilities import AUTOCAD_PROGID, VersionConflict, require_registered_year, session_identity
 from .supervisor import classify
 
 
@@ -30,26 +31,37 @@ def ready_identity(app):
             time.sleep(.35)
 
 
-def connect(expected_year=None):
-    if sys.platform!="win32":
-        raise ValueError("AutoCAD COM requires Windows")
+def _connect(client, expected_year):
+    require_registered_year(expected_year)
     try:
-        import pywintypes
-        import win32com.client
-    except ImportError as e:
-        raise ValueError("AutoCAD COM requires the [autocad] extra") from e
-    try:
-        app = win32com.client.GetActiveObject("AutoCAD.Application")
-    except pywintypes.com_error as e:
-        if e.hresult!=-2147221021:  # MK_E_UNAVAILABLE, no registered running object
+        app = client.GetActiveObject(AUTOCAD_PROGID)
+    except Exception as exc:
+        if ((getattr(exc, "hresult", 0) or 0) & 0xffffffff) != 0x800401E3:
             raise
-        app = win32com.client.Dispatch("AutoCAD.Application")
+        # Recheck after ROT lookup. A concurrent registration change must not
+        # redirect a version-specific launch.
+        require_registered_year(expected_year)
+        app = client.Dispatch(AUTOCAD_PROGID)
     host = ready_identity(app)
+    if expected_year is not None and (host.year != expected_year or host.product != "autocad"):
+        actual = f"{host.product} {host.year}" if host.year is not None else "unverified"
+        raise VersionConflict(
+            f"AutoCAD {expected_year} requested; the COM session returned {actual}. "
+            "No drawing was opened or changed. Open the original input manually in the requested release."
+        )
     if host.product != "autocad":
         raise RuntimeError("Live host identity is not confirmed full AutoCAD; use DXF exchange")
-    if expected_year is not None and host.year != expected_year:
-        raise RuntimeError("Live AutoCAD release does not match requested release")
     return app
+
+
+def connect(expected_year=None):
+    if sys.platform != "win32":
+        raise ValueError("AutoCAD COM requires Windows")
+    try:
+        import win32com.client
+    except ImportError as exc:
+        raise ValueError("AutoCAD COM requires the [autocad] extra") from exc
+    return _connect(win32com.client, expected_year)
 
 
 def active(app, expected):
@@ -151,38 +163,58 @@ def plot(c, target):
         c.SetVariable("BACKGROUNDPLOT", original)
 
 
-def edit_samples(c):
+EDITABLE_KINDS = {"AcDbLine", "AcDbCircle", "AcDbArc", "AcDbPolyline", "AcDbText", "AcDbMText",
+                  "AcDbHatch", "AcDbRotatedDimension", "AcDbAlignedDimension", "AcDbFcf"}
+
+
+def _edit_inputs(c, rebind):
+    """Resolve read-only COM access before creating a selection set or editing."""
+    for attempt in range(3):
+        try:
+            selection_sets = c.SelectionSets
+            model = c.ModelSpace
+            candidates = {}
+            for index in range(model.Count):
+                entity = model.Item(index)
+                kind = entity.ObjectName
+                if kind in EDITABLE_KINDS and kind not in candidates:
+                    candidates[kind] = entity
+            return selection_sets, candidates
+        except Exception as exc:
+            retryable = isinstance(exc, AttributeError) or classify(exc) == "busy"
+            if not retryable or rebind is None or attempt == 2:
+                raise
+            time.sleep(.35)
+            c = rebind()
+
+
+def edit_samples(c, *, rebind=None):
     from pythoncom import VT_ARRAY, VT_DISPATCH, VT_R8
     from win32com.client import VARIANT
 
     point = lambda x: VARIANT(VT_ARRAY | VT_R8, (x, 0., 0.))
-    accepted = {"AcDbLine", "AcDbCircle", "AcDbArc", "AcDbPolyline", "AcDbText", "AcDbMText",
-                "AcDbHatch", "AcDbRotatedDimension", "AcDbAlignedDimension", "AcDbFcf"}
     verified = {}
-    pick = c.SelectionSets.Add("OmniCADVerification")
+    selection_sets, candidates = _edit_inputs(c, rebind)
+    pick = selection_sets.Add("OmniCADVerification_" + uuid4().hex)
+    primary_error = None
     try:
-        model = c.ModelSpace
-        for i in range(model.Count):
-            e = model.Item(i)
-            kind = e.ObjectName
-            if kind not in accepted or kind in verified:
-                continue
+        for kind, e in candidates.items():
             pick.AddItems(VARIANT(VT_ARRAY | VT_DISPATCH, (e,)))
             if pick.Count != 1:
                 raise RuntimeError(f"Could not select {kind}")
             if kind == "AcDbFcf":
                 previous = e.TextString
                 changed = previous + " "
+                e.TextString = changed
                 try:
-                    e.TextString = changed
                     ok = e.TextString == changed
                 finally:
                     e.TextString = previous
                 ok = ok and e.TextString == previous
             else:
                 previous = e.GetBoundingBox()[0][0]
+                e.Move(point(0), point(.5))
                 try:
-                    e.Move(point(0), point(.5))
                     ok = abs(e.GetBoundingBox()[0][0]-previous-.5) < 1e-5
                 finally:
                     e.Move(point(.5), point(0))
@@ -191,8 +223,15 @@ def edit_samples(c):
                 raise RuntimeError(f"Native edit and restore failed: {kind}")
             verified[kind] = e.Handle
             pick.Clear()
+    except Exception as exc:
+        primary_error = exc
+        raise
     finally:
-        pick.Delete()
+        try:
+            pick.Delete()
+        except Exception:
+            if primary_error is None:
+                raise
     return verified
 
 
@@ -204,10 +243,10 @@ class AutoCAD:
 
     def publish(self,seed,destination,sheet,verify_native=False):
         destination=destination.resolve()
+        app=connect(self.expected_year)
         destination.mkdir()
         work=destination/"working.dxf"
         copy_new(seed,work)
-        app=connect(self.expected_year)
         app.Visible=True
         c=open_exact(app,work)
         dwg,pdf,export=(destination/name for name in ("drawing.dwg","sheet.pdf","readback.dxf"))
@@ -238,7 +277,9 @@ class AutoCAD:
                 if not pdf.exists():
                     copy_new(raw,pdf)
             if verify_native:
-                output["edit_samples"] = edit_samples(c)
+                c=active(app,dwg)
+                output["edit_samples"] = edit_samples(c, rebind=lambda: active(app,dwg))
+                c=active(app,dwg)
                 c.Close(False)
                 c = open_exact(app,dwg)
                 if sheet:
@@ -265,10 +306,10 @@ class AutoCAD:
     def readback(self,source,destination):
         """Export a trusted local DWG copy; leave the original unchanged."""
         destination=destination.resolve()
+        app=connect(self.expected_year)
         destination.mkdir()
         work,export=(destination/name for name in ("working.dwg","readback.dxf"))
         copy_new(source,work)
-        app=connect(self.expected_year)
         app.Visible=True
         c=open_exact(app,work)
         c.SaveAs(str(export),65)

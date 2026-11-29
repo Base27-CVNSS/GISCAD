@@ -1,11 +1,91 @@
 """Product identity, installed-host discovery and conservative capability negotiation."""
 from dataclasses import asdict, dataclass
+import ntpath
+import os
 import re
 import sys
 from pathlib import Path
 
 PRODUCTS = ("autocad", "lt", "unknown")
 BACKENDS = ("auto", "com", "exchange")
+AUTOCAD_PROGID = "AutoCAD.Application"
+
+
+class VersionConflict(ValueError):
+    """A requested AutoCAD release cannot be used before any drawing write."""
+
+
+@dataclass(frozen=True)
+class ComRegistration:
+    curver: str = ""
+    clsid: str = ""
+    local_server32: str = ""
+    executable: str = ""
+    year: int | None = None
+    status: str = "incomplete"
+
+    def report(self):
+        return {**asdict(self), "progid": AUTOCAD_PROGID,
+                "evidence": "read_only_com_registration"}
+
+
+def _registry_default(key):
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, key, 0, winreg.KEY_READ) as handle:
+            value, _ = winreg.QueryValueEx(handle, "")
+    except OSError:
+        return ""
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _server_executable(command):
+    # LocalServer32 can be quoted or a legacy unquoted path followed by options.
+    value = os.path.expandvars(command).strip()
+    match = re.match(r'(?i)^(?:"([^"]+\.exe)"|([^"]+?\.exe))(?=\s|$)', value)
+    return (match[1] or match[2]) if match else ""
+
+
+def _executable_year(exe):
+    match = re.search(r"(?i)(?:^|[\\/])AutoCAD(?:\s+LT)?\s+(20\d{2})(?=$|[\\/])", exe)
+    return int(match[1]) if match else None
+
+
+def com_registration(*, read=None, path_exists=None):
+    """Read the effective HKCR view used by this interpreter; never call COM."""
+    if read is None and sys.platform != "win32":
+        return ComRegistration(status="unsupported_platform")
+    read = read or _registry_default
+    path_exists = path_exists or (lambda exe: Path(exe).is_file())
+    curver = read(AUTOCAD_PROGID + r"\CurVer")
+    clsid = read(AUTOCAD_PROGID + r"\CLSID")
+    # CurVer is diagnostic. Our actual COM call uses the base ProgID;
+    # do not authorize it using another ProgID's CLSID.
+    if not re.fullmatch(r"\{[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\}", clsid):
+        return ComRegistration(curver=curver, clsid=clsid)
+    server = read("CLSID\\" + clsid + r"\LocalServer32")
+    exe = _server_executable(server)
+    year = _executable_year(exe)
+    if not year and exe:
+        known = {h.year for h in installed_windows() if h.product == "autocad" and h.year
+                 and ntpath.normcase(h.executable) == ntpath.normcase(exe)}
+        year = next(iter(known)) if len(known) == 1 else None
+    verified = (ntpath.isabs(exe) and ntpath.basename(exe).casefold() == "acad.exe"
+                and path_exists(exe) and year is not None)
+    return ComRegistration(curver, clsid, server, exe, year if verified else None,
+                           "identified" if verified else "incomplete")
+
+
+def require_registered_year(year, registration=None):
+    if year is None:
+        return
+    target = registration if registration is not None else com_registration()
+    if target.status != "identified" or target.year != year:
+        actual = f"AutoCAD {target.year}" if target.status == "identified" else "unverified"
+        raise VersionConflict(
+            f"AutoCAD {year} requested; Windows COM registration target is {actual}. "
+            "No native job started. Open the original input manually in the requested AutoCAD release."
+        )
 
 @dataclass(frozen=True)
 class Host:
@@ -146,7 +226,10 @@ def session_identity(application):
         pass
     known = set(facts) - {"unknown"}
     product = next(iter(known)) if len(known) == 1 else "unknown"
-    return Host(product, release_year(exe) or acadver_year(version), sys.platform, version, exe, "live_com_identity")
+    reported_year = acadver_year(version)
+    path_year = _executable_year(exe)
+    year = None if reported_year and path_year and reported_year != path_year else reported_year or path_year
+    return Host(product, year, sys.platform, version, exe, "live_com_identity")
 
 def probe_session_file(path):
     """Read a native in-application diagnostic; treat it as user-supplied evidence."""

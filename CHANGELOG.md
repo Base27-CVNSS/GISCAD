@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1rc1
+
+- #2 Read the effective AutoCAD COM registration before explicitly versioned native jobs. Report installation, registration and live-session evidence separately. Refuse release conflicts before drawing operations and preserve the input DXF.
+- #3 Rebind the saved DWG after plotting. Retry only pre-edit COM reads when a proxy is stale or busy. Keep already generated DWG and PDF on acceptance failure.
+- #7 Document the end-to-end workflow, manifest and mechanical inputs, revision boundaries, standard installations in sandboxed agents, and troubleshooting for multiple AutoCAD releases.
+
 ## 1.2.0
 
 - Bound native AutoCAD jobs with timeouts, per-user locking, fault isolation and hash-verified checkpoints. Confirm the full product in the active COM session.

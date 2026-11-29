@@ -11,6 +11,7 @@ import time
 import uuid
 
 from .records import digest
+from .capabilities import VersionConflict, require_registered_year
 
 
 def atomic_json(path, value):
@@ -59,6 +60,8 @@ def default_state():
 
 
 def classify(error):
+    if isinstance(error, VersionConflict):
+        return "version_conflict"
     code = getattr(error, "hresult", 0) or 0
     hexcode = code & 0xffffffff
     if hexcode in (0x800706BA, 0x800706BE, 0x80010108):
@@ -115,6 +118,7 @@ def execute(request, state=None, timeout=180, budget=None, runner=None, global_s
     key = _fingerprint(request)
     checkpoint = state / (key + ".json")
     circuit = root / "circuit.json"
+    pending = root / "native-in-progress.json"
     counter = state / "usage.json"
     with exclusive(root / "native.lock"):
         if checkpoint.exists():
@@ -123,20 +127,31 @@ def execute(request, state=None, timeout=180, budget=None, runner=None, global_s
                 if _artifact_hashes(prior["result"], destination, request) != prior["hashes"]:
                     raise RuntimeError("Checkpoint artifact changed; use a new output directory")
                 return prior["result"], {"reused": True, "checkpoint": str(checkpoint)}
-            raise RuntimeError("Prior native job did not complete; preserve evidence and use a new output directory")
-        if circuit.exists():
+            if prior.get("reason") != "version_conflict" or destination.exists():
+                raise RuntimeError("Prior native job did not complete; preserve evidence and use a new output directory")
+        if circuit.exists() or pending.exists():
             raise RuntimeError("Native circuit is open; review CAD session and reset explicitly")
         if destination.exists():
             raise FileExistsError("Native output must be a new directory")
+        require_registered_year(request.get("year"))
+        if checkpoint.exists():
+            # A refusal happened before the first drawing operation. Preserve
+            # the diagnostic checkpoint and worker evidence for a corrected retry.
+            suffix = uuid.uuid4().hex
+            for name in (key + ".json", key + ".result.json", key + ".request.json", key + ".log"):
+                prior_path = state / name
+                if prior_path.exists():
+                    prior_path.rename(state / (suffix + "." + name))
         usage = json.loads(counter.read_text(encoding="utf-8")) if counter.exists() else {"native_jobs": 0, "seconds": 0}
         if budget is not None and usage["native_jobs"] >= budget:
             raise RuntimeError("Native job budget exhausted")
         usage["native_jobs"] += 1
         atomic_json(counter, usage)
         atomic_json(checkpoint, {"status": "running", "request": request})
-        atomic_json(circuit, {"reason": "in_progress_or_interrupted", "checkpoint": str(checkpoint)})
+        atomic_json(pending, {"reason": "in_progress_or_interrupted", "checkpoint": str(checkpoint)})
         started = time.perf_counter()
         reason = None
+        response = {}
         try:
             if runner is None:
                 result_path = state / (key + ".result.json")
@@ -166,13 +181,21 @@ def execute(request, state=None, timeout=180, budget=None, runner=None, global_s
             hashes = _artifact_hashes(result, destination, request)
             atomic_json(checkpoint, {"status": "succeeded", "request": request,
                                      "result": result, "hashes": hashes})
-            circuit.unlink()
+            pending.unlink()
             return result, {"reused": False, "checkpoint": str(checkpoint)}
         except Exception as exc:
             reason = reason or ("timeout" if isinstance(exc, subprocess.TimeoutExpired) else classify(exc))
             atomic_json(checkpoint, {"status": "failed", "request": request,
                                      "reason": reason, "error": str(exc)})
+            # The worker identifies this before creating an output directory,
+            # opening a drawing, or performing any write. Leave any existing
+            # circuit alone and do not create a new one for a version refusal.
+            if reason == "version_conflict" and request.get("year") is not None and not destination.exists():
+                pending.unlink()
+                message = response.get("error", str(exc))
+                raise VersionConflict(message) from exc
             atomic_json(circuit, {"reason": reason, "checkpoint": str(checkpoint)})
+            pending.unlink()
             raise RuntimeError(f"Native execution stopped ({reason}): {exc}") from exc
         finally:
             usage["seconds"] = round(usage["seconds"] + time.perf_counter() - started, 4)
@@ -185,6 +208,7 @@ def reset_circuit(confirmed=False, global_state=None):
     root = Path(global_state or default_state())
     root.mkdir(parents=True, exist_ok=True)
     with exclusive(root / "native.lock"):
-        circuit = root / "circuit.json"
-        if circuit.exists():
-            circuit.rename(root / ("reviewed-" + uuid.uuid4().hex + ".json"))
+        for marker in ("circuit.json", "native-in-progress.json"):
+            path = root / marker
+            if path.exists():
+                path.rename(root / ("reviewed-" + uuid.uuid4().hex + ".json"))

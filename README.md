@@ -78,6 +78,18 @@ OmniCAD 是我为 Codex 开发的开源 AI CAD 自动绘图 Skill，结合可编
 - DXF 局部修改、差异检查与 OQA 验收。
 - Windows AutoCAD 原生 DWG 保存与 PDF 出图。
 
+## 日常作业流
+
+| 阶段 | 输入与操作 | 输出 |
+| --- | --- | --- |
+| 输入 | 提供参考图、确认尺寸、单位、修改范围和交付要求 | 待确认事项与目标清单 |
+| 识别 | 用 `python -m omnicad intake` 建立来源记录。一般二维图写 [manifest](references/manifest.md)，阶梯轴与法兰可用 `mechanical` 把参数表编译成 manifest | 可查证几何来源的 manifest |
+| 生成 | 用 `build` 生成可编辑 DXF。已有 DXF 使用 `revise` 时只支持 `move` 和 `set_text`，带原生标注的几何移动需另走经过核对的 CAD 流程 | 原生二维图元或局部改图副本 |
+| 验收 | 用 `audit` 对照 manifest，用 `oqa` 或 `accept` 按[专业合同](references/acceptance-v12.md)核对几何、标注与证据 | 自动检查与人工复核清单 |
+| 交付 | Windows 完整版 AutoCAD 可用 `publish` 保存 DWG 并出 PDF，交付前复核图面 | DWG / PDF、DXF 与验收记录 |
+
+例如可先让 Agent 根据已确认的轴径、段长与公差编译阶梯轴，再输出 DXF、逐项验收并准备 DWG/PDF。参考图或旧版文件应与真实修改目标分开指定。
+
 ## 安装与快速开始
 
 **Codex 用户从这里开始。**
@@ -87,6 +99,8 @@ OmniCAD 是我为 Codex 开发的开源 AI CAD 自动绘图 Skill，结合可编
 3. 将含 [SKILL.md](SKILL.md) 的源码文件夹启用到 Codex 支持的 Skill 目录，每次只启用一个同名版本。
 
 [下载正式版](https://github.com/Haruhi764/OmniCAD-Skill/releases/tag/v1.2.0) · [安装 / 升级 / 回滚](references/install-v12.md) · [LT 实验性方案](references/lt-compatibility.md)
+
+其他兼容 `SKILL.md` 的 Agent 按自己的 Skill 目录安装，再在其可访问的 Python 环境中执行 `python -m pip install "<skill_dir>[intake,autocad]"`。沙箱优先使用标准安装，避免 `pip install -e` 引用沙箱外目录。Python Scripts 未加入 PATH 时运行 `python -m omnicad`。多版本 CAD 环境先检查 `capabilities --year <年份>` 的注册目标。详见 [安装指南](references/install-v12.md)。
 
 <details>
 <summary><strong>开发者复现示例 — 生成、验收与原生出图</strong></summary>

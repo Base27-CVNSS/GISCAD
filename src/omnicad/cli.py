@@ -136,9 +136,19 @@ def run(a):
     if command=="capabilities":
         hosts=capabilities.installed_windows()
         host,backend=capabilities.choose(hosts,a.backend,a.product,a.year)
+        registered=capabilities.com_registration()
+        refusal=None
+        if a.year is not None and a.product!="lt" and a.backend!="exchange" and capabilities.sys.platform=="win32":
+            try:
+                capabilities.require_registered_year(a.year, registered)
+            except capabilities.VersionConflict as exc:
+                backend="blocked"
+                refusal=str(exc)
         probe=capabilities.probe_session_file(a.probe_file).report() if a.probe_file else None
         return {"installed":[h.report() for h in hosts],"selected":host.report(),
-                "backend":backend,"session_probe":probe,"experimental_opt_in_required":backend=="exchange"},0
+                "backend":backend,"session_probe":probe,"com_registration":registered.report(),
+                "running_instance":{"status":"not_probed"},
+                "version_conflict":refusal,"experimental_opt_in_required":backend=="exchange"},0
     if command=="verify-exchange":
         result=exchange.verify(a.folder)
         return result,2  # Native verification is intentionally pending.
@@ -269,10 +279,14 @@ def run(a):
                 import pypdf  # required for independent PDF validation
             except ImportError as e:
                 raise ValueError("PDF publication verification requires the [intake] extra") from e
-        output,execution=supervisor.execute({"operation":"publish","source":str(a.drawing),
-            "destination":str(a.new_directory),"year":host.year,"sheet":job.get("sheet"),
-            "job_sha256":records.digest(a.job),"verify_native":a.verify_native},
-            a.native_state,a.native_timeout,a.native_budget)
+        try:
+            output,execution=supervisor.execute({"operation":"publish","source":str(a.drawing),
+                "destination":str(a.new_directory),"year":host.year,"sheet":job.get("sheet"),
+                "job_sha256":records.digest(a.job),"verify_native":a.verify_native},
+                a.native_state,a.native_timeout,a.native_budget)
+        except capabilities.VersionConflict as exc:
+            return {"status":"version_conflict","reason":str(exc),"qa":preflight,
+                    "preserved_dxf":str(a.drawing.resolve()),"native_published":False},2
         result=report(job,Path(output["readback"]),Path(output["pdf"]) if output["pdf"] else None,dwg=Path(output["dwg"]))
         result["autocad"]=output
         result["execution"]=execution

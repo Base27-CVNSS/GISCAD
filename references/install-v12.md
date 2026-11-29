@@ -26,6 +26,25 @@ Use `python` in place of `py -3` if needed. Windows without AutoCAD or other sup
 
 Install and verify the new CLI in its own venv before switching the active Codex skill. Back up the old skill outside discovery, then enable the V1.2 folder containing `SKILL.md`. Roll back by restoring the old skill and using its original interpreter. Remove V1.2 with pip inside that environment or remove its dedicated venv once its programs have exited.
 
+## Cross-agent and sandboxed installation / 跨 Agent 与沙箱
+
+将整个 Skill 目录按宿主的文档放到支持标准 `SKILL.md` 的 Agent 技能目录，保留相对引用。CLI 可在 Agent 能读取的独立 Python 环境中单独安装。沙箱优先使用标准安装，让包实际写入 `site-packages`，避免 `pip install -e` 的 `.pth` 跨越目录权限。示例中的 `<skill_dir>` 是包含 `pyproject.toml` 的安装来源目录。
+
+```powershell
+python -m pip install "<skill_dir>[intake,autocad]"
+python -m omnicad --help
+```
+
+若 Python 的 Scripts 不在 PATH，用同一环境的解释器运行 `python -m omnicad`。已装 V1.2.0 时，可在独立 venv 安装 V1.2.1 候选包的 wheel。回滚时切回原解释器与原 Skill 目录，保留两版输出及失败现场。
+
+### 多版本 Windows AutoCAD / Side-by-side releases
+
+原生 COM 需要 Windows 完整版 AutoCAD 及安装、授权和当前用户均可访问的本机桌面 CAD 环境。沙箱只拥有 Python 并不代表可访问宿主 CAD。
+
+先运行 `python -m omnicad capabilities --year 2024`，查看 `installed`、`com_registration` 和 `running_instance`。注册目标依据有效 CLSID 的 `LocalServer32` 可执行文件判定。诊断只读注册表，运行实例状态为 `not_probed`。原生作业在写图前另行核对实际 COM 会话身份。指定 `--year` 而注册冲突或无法识别时，发布返回 `version_conflict`，输入 DXF 留在原位供目标 CAD 手动打开。
+
+Use `capabilities --year YEAR` to distinguish installed products from the effective COM registration. Live identity is checked again inside the native worker. A mismatched or unverifiable explicit release blocks native output and preserves the offline DXF. This patch leaves Windows COM registration intact.
+
 ## Compatibility / 兼容性
 
 | Workflow | Platform and evidence |
@@ -34,6 +53,8 @@ Install and verify the new CLI in its own venv before switching the active Codex
 | Native DWG save, reopen, edit and PDF | Licensed full AutoCAD on Windows with `autocad` and `intake` extras. Release smoke tested on full AutoCAD 2023 (R24.2). Other versions need local verification. |
 | AutoCAD LT | **Experimental** opt-in DXF exchange. Windows LT 2027 native acceptance pending. [Test kit and workflow](lt-compatibility.md). |
 | PDF visual and print comparison | Install Poppler for raster comparison. Inspect fonts, legibility and layout manually. |
+
+Issue #7 记录了单一用户在 Windows、Python 3.14.2 上运行 V1.2.0 的结果。其报告适用于该用户的组合。候选包的实测环境见随附测试报告。
 
 ## Known limitations / 已知问题
 
