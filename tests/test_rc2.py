@@ -18,7 +18,7 @@ class PublicationTests(TestCase):
             seed = root / "测试件.dxf"
             seed.write_bytes(b"original")
             out = root / "native"
-            app = Mock()
+            app = Mock(Documents=Mock(Count=0))
             work = Mock()
             installed = {}
             restored = []

@@ -31,6 +31,13 @@ def registered(year, quoted=True):
 
 
 class ComVersionTests(TestCase):
+    def setUp(self):
+        # These regressions exercise the legacy ProgID scenarios, independent
+        # of any version-specific registration on the machine running tests.
+        specific = patch.object(cap, "version_registration", return_value=None)
+        specific.start()
+        self.addCleanup(specific.stop)
+
     def test_effective_server_not_curver_determines_version(self):
         for year in (2023, 2024, 2027):
             with self.subTest(year=year):
@@ -206,7 +213,7 @@ class EditProxyTests(TestCase):
                     if fail:
                         raise AttributeError("test acceptance failure")
                     return {"AcDbLine": "AB"}
-                with patch.object(backend, "connect"), \
+                with patch.object(backend, "connect", return_value=Mock(Documents=Mock(Count=0))), \
                         patch.object(backend, "open_exact", side_effect=[original, original, stale, fresh]), \
                         patch.object(backend, "active", side_effect=[original]+[fresh]*8), \
                         patch.object(backend, "layout_to_pdf", return_value="A1"), \

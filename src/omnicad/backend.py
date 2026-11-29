@@ -1,4 +1,7 @@
 """Backend boundary and the opt-in AutoCAD Windows adapter."""
+from contextlib import contextmanager
+import logging
+import ntpath
 import re
 import time
 from pathlib import Path
@@ -31,21 +34,26 @@ def ready_identity(app):
 
 
 def _connect(client, expected_year):
-    require_registered_year(expected_year)
+    selected = require_registered_year(expected_year)
+    progid = selected.progid if selected else AUTOCAD_PROGID
     try:
-        app = client.GetActiveObject(AUTOCAD_PROGID)
+        app = client.GetActiveObject(progid)
     except Exception as exc:
         if ((getattr(exc, "hresult", 0) or 0) & 0xffffffff) != 0x800401E3:
             raise
         # Recheck after ROT lookup. A concurrent registration change must not
         # redirect a version-specific launch.
-        require_registered_year(expected_year)
-        app = client.Dispatch(AUTOCAD_PROGID)
+        if require_registered_year(expected_year) != selected:
+            raise VersionConflict("COM registration changed during lookup. Keep the DXF and retry after inspecting doctor.")
+        app = client.Dispatch(progid) if progid == AUTOCAD_PROGID else client.DispatchEx(progid)
     host = ready_identity(app)
-    if expected_year is not None and (host.year != expected_year or host.product != "autocad"):
+    specific_path_mismatch = (progid != AUTOCAD_PROGID and
+                              ntpath.normcase(host.executable) != ntpath.normcase(selected.executable))
+    if expected_year is not None and (host.year != expected_year or host.product != "autocad" or specific_path_mismatch):
         actual = f"{host.product} {host.year}" if host.year is not None else "unverified"
         raise VersionConflict(
-            f"AutoCAD {expected_year} requested; the COM session returned {actual}. "
+            f"AutoCAD {expected_year} requested; the COM session returned {actual} "
+            "with an incompatible version, product or executable identity. "
             "No drawing was opened or changed. Open the original input manually in the requested release."
         )
     if host.product != "autocad":
@@ -157,8 +165,9 @@ def plot(c, target, *, rebind):
     original = c.GetVariable("BACKGROUNDPLOT")
     engine = c.Plot
     primary = None
-    c.SetVariable("BACKGROUNDPLOT", 0)
     try:
+        c.Activate()  # PlotToFile requires its drawing to be active.
+        c.SetVariable("BACKGROUNDPLOT", 0)
         if not engine.PlotToFile(str(target), "DWG To PDF.pc3") or target.stat().st_size == 0:
             raise RuntimeError("AutoCAD did not write a valid-sized PDF")
     except Exception as exc:
@@ -170,8 +179,9 @@ def plot(c, target, *, rebind):
             c.SetVariable("BACKGROUNDPLOT", original)
         except Exception as restore:
             if primary is not None:
-                raise RuntimeError(f"PDF plot failed ({primary}); CAD plot setting restoration also failed") from restore
-            raise
+                logging.warning("Could not restore CAD plot setting after plot failure: %s", restore)
+            else:
+                raise
     return c
 
 
@@ -247,6 +257,43 @@ def edit_samples(c, *, rebind=None):
     return verified
 
 
+@contextmanager
+def owned_documents(app):
+    """Clean up opened documents from an exclusively created job directory."""
+    paths = set()
+    cause = None
+    try:
+        yield paths
+    except BaseException as exc:
+        cause = exc
+        raise
+    finally:
+        errors = []
+        open_documents = []
+        # Take a snapshot before any Close changes collection indices. Avoid
+        # ModelSpace: even a damaged document must be eligible for cleanup.
+        for attempt in range(2):
+            try:
+                docs = app.Documents
+                open_documents = [docs.Item(index) for index in range(docs.Count)]
+                break
+            except Exception as exc:
+                if attempt or classify(exc) != "busy":
+                    errors.append(exc)
+                    break
+                time.sleep(.35)
+        for doc in open_documents:
+            try:
+                if Path(doc.FullName).resolve() in paths:
+                    doc.Close(False)
+            except Exception as exc:
+                errors.append(exc)
+        for error in errors:
+            logging.warning("Native document cleanup could not finish: %s", error)
+        if errors and cause is None:
+            raise RuntimeError("Native document cleanup could not finish") from errors[0]
+
+
 class AutoCAD:
     """AutoCAD is launched/attached only when this adapter is invoked explicitly."""
 
@@ -259,27 +306,27 @@ class AutoCAD:
         destination.mkdir()
         work=destination/"working.dxf"
         copy_new(seed,work)
-        app.Visible=True
-        c=open_exact(app,work)
         dwg,pdf,export=(destination/name for name in ("drawing.dwg","sheet.pdf","readback.dxf"))
-        media=None
-        if sheet:
-            media=layout_to_pdf(c,pdf,sheet)
-        c.SaveAs(str(dwg),64)  # ac2018_dwg
-        c=active(app,dwg)
-        # Keep a known work document open while reopening the saved DWG. Some
-        # versions do not expose Documents.Open with AutoCAD Start active.
-        open_exact(app,work)
-        c.Close(False)
-        c=open_exact(app,dwg)
-        count=c.ModelSpace.Count
-        if c.ReadOnly:
-            raise RuntimeError("New DWG reopened read-only")
-        output = {"dwg":str(dwg),"pdf":str(pdf) if sheet else None,"readback":str(export),
-                  "host":session_identity(app).report(),
-                  "editable_reopened":True,"model_entities":count,"media":media}
-        primary_error = None
-        try:
+        with owned_documents(app) as paths:
+            app.Visible = True
+            paths.add(work)
+            c = open_exact(app, work)
+            media = layout_to_pdf(c, pdf, sheet) if sheet else None
+            paths.add(dwg)
+            c.SaveAs(str(dwg), 64)  # ac2018_dwg
+            c = active(app, dwg)
+            # Keep a work document open while reopening the persisted DWG.
+            open_exact(app, work)
+            paths.remove(dwg)
+            c.Close(False)
+            paths.add(dwg)
+            c = open_exact(app, dwg)
+            count = c.ModelSpace.Count
+            if c.ReadOnly:
+                raise RuntimeError("New DWG reopened read-only")
+            output = {"dwg": str(dwg), "pdf": str(pdf) if sheet else None, "readback": str(export),
+                      "host": session_identity(app).report(),
+                      "editable_reopened": True, "model_entities": count, "media": media}
             if sheet:
                 from .pdfquality import repair_plot
 
@@ -292,27 +339,18 @@ class AutoCAD:
                 c=active(app,dwg)
                 output["edit_samples"] = edit_samples(c, rebind=lambda: active(app,dwg))
                 c=active(app,dwg)
+                paths.remove(dwg)
                 c.Close(False)
+                paths.add(dwg)
                 c = open_exact(app,dwg)
                 if sheet:
                     replot = destination/"independent.pdf"
                     c=plot(c,replot,rebind=lambda: active(app,dwg))
                     output["replot"] = str(replot)
                     output["replot_sha256"] = digest(replot)
+            paths.add(export)
             c.SaveAs(str(export),65)
-            c = active(app,export)
-        except Exception as exc:
-            primary_error = exc
-            raise
-        finally:
-            try:
-                try:
-                    c.Close(False)
-                finally:
-                    active(app,work).Close(False)
-            except Exception:
-                if primary_error is None:
-                    raise
+            active(app,export)
         return output
 
     def readback(self,source,destination):
@@ -322,8 +360,11 @@ class AutoCAD:
         destination.mkdir()
         work,export=(destination/name for name in ("working.dwg","readback.dxf"))
         copy_new(source,work)
-        app.Visible=True
-        c=open_exact(app,work)
-        c.SaveAs(str(export),65)
-        active(app,export).Close(False)
+        with owned_documents(app) as paths:
+            app.Visible = True
+            paths.add(work)
+            c = open_exact(app, work)
+            paths.add(export)
+            c.SaveAs(str(export), 65)
+            active(app, export)
         return export

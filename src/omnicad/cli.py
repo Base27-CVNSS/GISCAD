@@ -61,6 +61,7 @@ def parser():
     q=s.add_parser("doctor",help="Inspect dependencies, workspace, and COM registration without starting CAD")
     q.add_argument("--workspace",type=Path,default=Path("."))
     q.add_argument("--year",type=int)
+    q.add_argument("--probe-running",action="store_true",help="Read existing AutoCAD COM identity without launching")
     q=s.add_parser("verify-exchange",help="Check returned DXF/DWG/PDF without claiming native acceptance")
     q.add_argument("folder",type=Path)
     q=s.add_parser("native-reset",help="Archive the shared circuit after manual host review")
@@ -137,11 +138,13 @@ def report(job,drawing,pdf=None,review=None,dwg=None):
 def run(a):
     command=a.command
     if command=="doctor":
-        return diagnostic.inspect(a.workspace,a.year),0
+        result=diagnostic.inspect(a.workspace,a.year,a.probe_running)
+        return result,0 if result["workspace_writable"] else 2
     if command=="capabilities":
         hosts=capabilities.installed_windows()
         registered=capabilities.com_registration()
         refusal=None
+        route=None
         try:
             host,backend=capabilities.choose(hosts,a.backend,a.product,a.year)
         except ValueError as exc:
@@ -149,13 +152,14 @@ def run(a):
             refusal=str(exc)
         if a.year is not None and a.product!="lt" and a.backend!="exchange" and capabilities.platform_name()=="win32":
             try:
-                capabilities.require_registered_year(a.year, registered)
+                route=capabilities.require_registered_year(a.year, registered)
             except capabilities.VersionConflict as exc:
                 backend="blocked"
                 refusal=str(exc)
         probe=capabilities.probe_session_file(a.probe_file).report() if a.probe_file else None
         return {"installed":[h.report() for h in hosts],"selected":host.report(),
                 "backend":backend,"session_probe":probe,"com_registration":registered.report(),
+                "requested_com_route":route.report() if route else None,
                 "running_instance":{"status":"not_probed"},
                 "version_conflict":refusal,"experimental_opt_in_required":backend=="exchange"},0
     if command=="verify-exchange":

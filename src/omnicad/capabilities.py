@@ -28,10 +28,10 @@ class ComRegistration:
     executable: str = ""
     year: int | None = None
     status: str = "incomplete"
+    progid: str = AUTOCAD_PROGID
 
     def report(self):
-        return {**asdict(self), "progid": AUTOCAD_PROGID,
-                "evidence": "read_only_com_registration"}
+        return {**asdict(self), "evidence": "read_only_com_registration"}
 
 
 def _registry_default(key):
@@ -56,18 +56,24 @@ def _executable_year(exe):
     return int(match[1]) if match else None
 
 
-def com_registration(*, read=None, path_exists=None):
+RELEASE_PROGIDS = {year: f"{AUTOCAD_PROGID}.{version}" for year, version in (
+    (2021, "24.0"), (2022, "24.1"), (2023, "24.2"), (2024, "24.3"),
+    (2025, "25.0"), (2026, "25.1"), (2027, "26.0"),
+)}
+
+
+def _com_registration(progid, read=None, path_exists=None):
     """Read the effective HKCR view used by this interpreter; never call COM."""
     if read is None and platform_name() != "win32":
-        return ComRegistration(status="unsupported_platform")
+        return ComRegistration(status="unsupported_platform", progid=progid)
     read = read or _registry_default
     path_exists = path_exists or (lambda exe: Path(exe).is_file())
-    curver = read(AUTOCAD_PROGID + r"\CurVer")
-    clsid = read(AUTOCAD_PROGID + r"\CLSID")
+    curver = read(progid + r"\CurVer")
+    clsid = read(progid + r"\CLSID")
     # CurVer is diagnostic. Our actual COM call uses the base ProgID;
     # do not authorize it using another ProgID's CLSID.
     if not re.fullmatch(r"\{[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\}", clsid):
-        return ComRegistration(curver=curver, clsid=clsid)
+        return ComRegistration(curver=curver, clsid=clsid, progid=progid)
     server = read("CLSID\\" + clsid + r"\LocalServer32")
     exe = _server_executable(server)
     year = _executable_year(exe)
@@ -78,19 +84,38 @@ def com_registration(*, read=None, path_exists=None):
     verified = (ntpath.isabs(exe) and ntpath.basename(exe).casefold() == "acad.exe"
                 and path_exists(exe) and year is not None)
     return ComRegistration(curver, clsid, server, exe, year if verified else None,
-                           "identified" if verified else "incomplete")
+                           "identified" if verified else "incomplete", progid)
+
+
+def com_registration(*, read=None, path_exists=None):
+    return _com_registration(AUTOCAD_PROGID, read, path_exists)
+
+
+def version_registration(year):
+    progid = RELEASE_PROGIDS.get(year)
+    return _com_registration(progid) if progid else None
 
 
 def require_registered_year(year, registration=None):
     if year is None:
-        return
+        return None
+    specific = version_registration(year)
+    if specific and specific.status == "identified" and specific.year == year:
+        # Resolve the exact executable in the versioned CLSID against installed
+        # inventory. A directory's name alone cannot authorize this route.
+        if any(host.product == "autocad" and host.year == year
+               and ntpath.normcase(host.executable) == ntpath.normcase(specific.executable)
+               for host in installed_windows()):
+            return specific
     target = registration if registration is not None else com_registration()
     if target.status != "identified" or target.year != year:
         actual = f"AutoCAD {target.year}" if target.status == "identified" else "unverified"
         raise VersionConflict(
             f"AutoCAD {year} requested; Windows COM registration target is {actual}. "
-            "No native job started. Open the original input manually in the requested AutoCAD release."
+            "No verified version-specific COM route was available. "
+            "Open the original input manually in the requested AutoCAD release."
         )
+    return target
 
 @dataclass(frozen=True)
 class Host:
