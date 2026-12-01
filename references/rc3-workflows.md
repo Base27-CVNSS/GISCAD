@@ -23,3 +23,5 @@ The comparison produces missing and extra vector/text coordinates, maximum match
 ## Explicit AutoCAD version binding
 
 An executable reported by installed inventory and the exact release ProgID can make a version-specific route eligible. AutoCAD may expose only one application through the Windows Running Object Table. The currently bound application's version and executable are checked before any drawing opens. If the registered route or live session is ambiguous, the original DXF is the manual handoff. Cross-version support requires the real host combinations listed in the acceptance report. [Autodesk ActiveX Application Object](https://help.autodesk.com/cloudhelp/2024/ENU/AutoCAD-ActiveX-Reference/files/GUID-0225808C-8C91-407B-990C-15AB966FFFA8.htm)
+
+If the requested version is installed but its version-specific COM registration points elsewhere, `doctor` may show `attach_only`. In that case, the requested application must already be running and visible in the ROT. A wrong version, executable, or missing ROT entry stops the job before opening a drawing.

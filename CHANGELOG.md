@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- For an overwritten version-specific AutoCAD registration, allow a verified running instance to be attached through the ROT without launching another version. A missing or wrong instance leaves the DXF available for manual handoff.
+- Continue searching the document collection past a transiently busy tab. Bind the plot engine after activating the exact drawing.
+- Match inch-labelled full-bleed media by physical size, preserve islands in multi-boundary DXF hatches, and include implicitly closed PDF fill edges in vector comparisons.
+
 ## 1.2.1rc3
 
 - Track and clean up task-owned AutoCAD documents from the first open through publication and DXF readback. Preserve the first exception, and log cleanup failures and retain artifacts.

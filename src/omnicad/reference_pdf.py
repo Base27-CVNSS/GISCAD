@@ -29,6 +29,7 @@ def extract(path, page_number=0):
         raise ValueError("Prototype expects unrotated PDF in standard user units")
     matrix = (1, 0, 0, 1, 0, 0)
     stack, painted, pending, text = [], [], [], []
+    open_subpaths = []
     skipped = set()
     image = False
     first = current = None
@@ -43,6 +44,10 @@ def extract(path, page_number=0):
         if current is None:
             raise ValueError("Path command without a current point")
 
+    def record_open_subpath():
+        if current is not None and first is not None and current != first:
+            open_subpaths.append(("line", (current, first)))
+
     contents = page.get_contents()
     for args, op in contents.operations if contents is not None else ():
         if op == b"q":
@@ -54,6 +59,7 @@ def extract(path, page_number=0):
         elif op == b"cm":
             matrix = compose(matrix, tuple(map(float, args)))
         elif op == b"m":
+            record_open_subpath()
             first = current = transform(matrix, args)
         elif op == b"l":
             require_current()
@@ -70,6 +76,7 @@ def extract(path, page_number=0):
             pending.append(("curve", (current, *points)))
             current = points[-1]
         elif op == b"re":
+            record_open_subpath()
             x, y, w, h = map(float, args)
             corners = [transform(matrix, p) for p in ((x,y), (x+w,y), (x+w,y+h), (x,y+h), (x,y))]
             pending.extend(("line", (p, q)) for p, q in zip(corners, corners[1:]))
@@ -77,11 +84,15 @@ def extract(path, page_number=0):
         elif op == b"h":
             close()
         elif op in (b"S",b"s",b"f",b"F",b"f*",b"B",b"B*",b"b",b"b*",b"n"):
-            if op in (b"s", b"b", b"b*"):
+            if op == b"s":
                 close()
+            if op in (b"f",b"F",b"f*",b"B",b"B*",b"b",b"b*"):
+                record_open_subpath()
+                pending.extend(open_subpaths)
             if op != b"n":
                 painted.extend(pending)
             pending.clear()
+            open_subpaths.clear()
             first = current = None
         elif op == b"Do":
             xobjects = page.get("/Resources", {}).get_object() if page.get("/Resources") else {}

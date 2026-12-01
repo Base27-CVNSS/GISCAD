@@ -48,6 +48,11 @@ def _connect(client, expected_year):
     except Exception as exc:
         if ((getattr(exc, "hresult", 0) or 0) & 0xffffffff) != 0x800401E3:
             raise
+        if selected and not selected.allow_launch:
+            raise VersionConflict(
+                f"No running AutoCAD {expected_year} is visible through {progid}. "
+                "The registration cannot safely launch it. Open the original input in the requested version."
+            ) from exc
         # Recheck after ROT lookup. A concurrent registration change must not
         # redirect a version-specific launch.
         if require_registered_year(expected_year) != selected:
@@ -109,7 +114,9 @@ def active(app, expected):
                     candidate = documents.Item(index)
                     if matches(candidate):
                         return candidate
-                except AttributeError as exc:
+                except Exception as exc:
+                    if not _transient_read(exc):
+                        raise
                     read_failure = exc
         except Exception as exc:
             if not _transient_read(exc):
@@ -154,16 +161,17 @@ def layout_to_pdf(c,pdf,sheet):
     w,h=sheet["size_mm"]
     candidates=[]
     for name in lay.GetCanonicalMediaNames():
-        media=re.search(r"\(([\d.]+)_x_([\d.]+)_MM\)",name)
+        media=re.search(r"\((\d+(?:\.\d+)?)_x_(\d+(?:\.\d+)?)_(MM|Inches)\)",name,re.IGNORECASE)
         if not media or "full_bleed" not in name.lower():
             continue
-        a,b=map(float,media.groups())
+        factor = 25.4 if media[3].casefold()=="inches" else 1.
+        a,b=(float(value)*factor for value in media.groups()[:2])
         if abs(a-w)<.1 and abs(b-h)<.1:
             candidates.append((0,name))
         elif abs(a-h)<.1 and abs(b-w)<.1:
             candidates.append((1,name))
     if not candidates:
-        raise ValueError("No matching full-bleed ISO media on DWG To PDF.pc3")
+        raise ValueError("No matching full-bleed media for these physical dimensions on DWG To PDF.pc3")
     rotation,name=min(candidates)
     lay.CanonicalMediaName=name
     lay.PlotRotation=rotation
@@ -180,11 +188,12 @@ def layout_to_pdf(c,pdf,sheet):
 
 def plot(c, target, *, rebind):
     """Plot once and return an exact, live proxy after the plot boundary."""
+    c.Activate()  # PlotToFile requires its drawing to be active.
+    c = rebind()
     original = c.GetVariable("BACKGROUNDPLOT")
     engine = c.Plot
     primary = None
     try:
-        c.Activate()  # PlotToFile requires its drawing to be active.
         c.SetVariable("BACKGROUNDPLOT", 0)
         if not engine.PlotToFile(str(target), "DWG To PDF.pc3") or target.stat().st_size == 0:
             raise RuntimeError("AutoCAD did not write a valid-sized PDF")

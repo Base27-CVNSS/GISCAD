@@ -3,6 +3,7 @@ import math
 from itertools import combinations
 
 from ezdxf.enums import TextEntityAlignment
+from ezdxf.lldxf.const import HATCH_STYLE_NESTED
 from ezdxf.math import Vec2, intersection_line_line_2d, is_point_in_polygon_2d, is_point_on_line_2d
 
 from .manifest import InvalidJob, nonempty, number, point
@@ -75,7 +76,7 @@ def draw(model, spec, attrs):
     if kind == "leader":
         return model.add_leader(spec["points"], dxfattribs=attrs)
     hatch = model.add_hatch(dxfattribs=attrs)
-    hatch.set_pattern_fill(spec["pattern"], scale=spec.get("scale", 1))
+    hatch.set_pattern_fill(spec["pattern"], scale=spec.get("scale", 1), style=HATCH_STYLE_NESTED)
     hatch.dxf.color = 256
     for i, ring in enumerate(spec["rings"]):
         hatch.paths.add_polyline_path(ring, is_closed=True, flags=1 if i == 0 else 0)
@@ -99,6 +100,9 @@ def compare(spec, entity, close):
     else:
         rings = list(entity.paths)
         valid = (entity.dxf.pattern_name == spec["pattern"] and entity.dxf.solid_fill == 0
+                 and len(list(entity.paths.rendering_paths(entity.dxf.hatch_style))) == len(rings)
+                 and entity.dxf.pattern_double == 0
+                 and abs((entity.dxf.pattern_angle+180)%360-180)<=1e-6
                  and math.isclose(entity.dxf.pattern_scale, spec.get("scale", 1), abs_tol=1e-9)
                  and len(rings) == len(spec["rings"])
                  and all(getattr(ring, "is_closed", False)

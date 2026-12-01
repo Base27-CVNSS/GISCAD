@@ -15,6 +15,11 @@ def public_registration(registered):
             "executable_name": ntpath.basename(registered.executable)}
 
 
+def public_route(route):
+    return {**public_registration(route.registration), "requested_year":route.year,
+            "connection_mode":"attach_or_launch" if route.allow_launch else "attach_only"}
+
+
 def probe_instance(route=None):
     from .supervisor import classify
     try:
@@ -69,6 +74,8 @@ def inspect(workspace, year=None, probe_running=False):
         actions.append("Install the [autocad] extra for full AutoCAD COM, or use DXF mode.")
     if conflict:
         actions.append("Open the DXF in the intended installed AutoCAD release or select a verified COM route.")
+    if route and not route.allow_launch:
+        actions.append("Launch the requested AutoCAD yourself. Automation can attach only if the running executable matches.")
     if running["status"] in {"probe_failed","mismatch","unverified","no_visible_rot_instance"}:
         actions.append("Check that the intended AutoCAD is running and visible to this Windows user/session.")
     return {
@@ -78,7 +85,7 @@ def inspect(workspace, year=None, probe_running=False):
         "workspace_writable": writable, "workspace_error": write_error,
         "installed": [{"product": h.product, "year": h.year, "version": h.version, "evidence": h.evidence}
                       for h in installed], "com_registration": public_registration(registered),
-        "requested_com_route": public_registration(route) if route else None,
+        "requested_com_route": public_route(route) if route else None,
         "requested_year": year, "running_instance": running, "version_conflict": conflict, "next_actions": actions,
         "circuit_present": (state / "circuit.json").exists(),
         "interrupted_job_present": (state / "native-in-progress.json").exists(),

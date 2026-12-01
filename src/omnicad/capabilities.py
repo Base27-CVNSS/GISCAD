@@ -34,6 +34,22 @@ class ComRegistration:
         return {**asdict(self), "evidence": "read_only_com_registration"}
 
 
+@dataclass(frozen=True)
+class ComRoute:
+    registration: ComRegistration
+    year: int
+    executable: str
+    allow_launch: bool = True
+
+    @property
+    def progid(self):
+        return self.registration.progid
+
+    def report(self):
+        return {**self.registration.report(), "requested_year": self.year,
+                "connection_mode": "attach_or_launch" if self.allow_launch else "attach_only"}
+
+
 def _registry_default(key):
     import winreg
     try:
@@ -104,22 +120,28 @@ def require_registered_year(year, registration=None):
                                   "or open the preserved DXF manually.")
         return None
     specific = version_registration(year)
-    if specific and specific.status == "identified" and specific.year == year:
+    expected = set()
+    if specific and specific.status == "identified":
+        expected = {ntpath.normcase(host.executable) for host in installed_windows()
+                    if host.product == "autocad" and host.year == year and ntpath.isabs(host.executable)}
         # Resolve the exact executable in the versioned CLSID against installed
         # inventory. A directory's name alone cannot authorize this route.
-        if any(host.product == "autocad" and host.year == year
-               and ntpath.normcase(host.executable) == ntpath.normcase(specific.executable)
-               for host in installed_windows()):
-            return specific
+        if specific.year == year and ntpath.normcase(specific.executable) in expected:
+            return ComRoute(specific, year, specific.executable)
     target = registration if registration is not None else com_registration()
-    if target.status != "identified" or target.year != year:
-        actual = f"AutoCAD {target.year}" if target.status == "identified" else "unverified"
-        raise VersionConflict(
-            f"AutoCAD {year} requested; Windows COM registration target is {actual}. "
-            "No verified version-specific COM route was available. "
-            "Open the original input manually in the requested AutoCAD release."
-        )
-    return target
+    if target.status == "identified" and target.year == year:
+        return ComRoute(target, year, target.executable)
+    if specific and specific.clsid and specific.status == "identified" and len(expected)==1:
+        # An overwritten LocalServer32 is unsafe for activation. Resolving the
+        # known CLSID from the ROT cannot start a process, and the returned
+        # application must match the installed executable before any write.
+        return ComRoute(specific, year, next(iter(expected)), allow_launch=False)
+    actual = f"AutoCAD {target.year}" if target.status == "identified" else "unverified"
+    raise VersionConflict(
+        f"AutoCAD {year} requested; Windows COM registration target is {actual}. "
+        "No verified version-specific COM route was available. "
+        "Open the original input manually in the requested AutoCAD release."
+    )
 
 @dataclass(frozen=True)
 class Host:
