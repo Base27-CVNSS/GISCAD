@@ -169,18 +169,37 @@ class Lifecycle(TestCase):
     def test_cleanup_binds_fresh_proxy_after_close_error(self):
         self.exercise_close("stale", after_edit=True)
 
-    def test_non_mm_dimension_sample_uses_verified_text_position_and_restores(self):
+    def test_non_mm_dimension_sample_translates_text_and_geometry_and_restores(self):
         class Dim:
             ObjectName="AcDbRotatedDimension"
             Handle="A4"
-            values=[]
+            Measurement=20.
+            x=2.
+            updated=False
+            moves=[]
+
             @property
             def TextPosition(self):
-                return self.values[-1] if self.values else (2.,3.,0.)
-            @TextPosition.setter
-            def TextPosition(self,value):
-                self.values.append(value)
-            Move=Mock(side_effect=AssertionError("dimension bounding box may be recomputed"))
+                self.assert_updated()
+                return (self.x,3.,0.)
+
+            def assert_updated(self):
+                if not self.updated:
+                    raise AssertionError("Dimension display geometry is stale")
+
+            def Update(self):
+                self.updated=True
+
+            def GetBoundingBox(self):
+                self.assert_updated()
+                return ((self.x-1.,2.,0.),(self.x+1.,4.,0.))
+
+            def Move(self, origin, offset):
+                self.assert_updated()
+                self.x+=offset[0]-origin[0]
+                self.moves.append((origin,offset))
+                self.updated=False
+
         dim=Dim()
         model=SimpleNamespace(Count=1,Item=lambda _:dim)
         pick=Mock(Count=1)
@@ -190,9 +209,33 @@ class Lifecycle(TestCase):
                  "win32com.client":SimpleNamespace(VARIANT=lambda _,value:value)}
         with patch.dict(sys.modules,modules):
             self.assertEqual(backend.edit_samples(doc,unit_mm=1000.),{"AcDbRotatedDimension":"A4"})
-        self.assertEqual(dim.values,[(2.0005,3.,0.),(2.,3.,0.)])
-        dim.Move.assert_not_called()
+        zero,delta=(0.,0.,0.),(.0005,0.,0.)
+        self.assertEqual(dim.moves,[(zero,delta),(delta,zero)])
+        self.assertEqual(dim.TextPosition,(2.,3.,0.))
+        self.assertEqual(dim.GetBoundingBox(),((1.,2.,0.),(3.,4.,0.)))
         pick.Delete.assert_called_once()
+
+    def test_dimension_translation_checks_bounds_even_if_label_moved_and_keeps_first_failure(self):
+        dim=Mock(TextPosition=(0.,0.,0.),Measurement=20.)
+        dim.GetBoundingBox.return_value=((0.,0.,0.),(1.,1.,0.))
+        restore=OSError("secondary failure")
+        def move(start,end):
+            if end==(0.,0.,0.):
+                raise restore
+            dim.TextPosition=end
+        dim.Move.side_effect=move
+        with self.assertLogs(level="WARNING") as log, self.assertRaisesRegex(RuntimeError,"translation mismatch"):
+            backend._verify_scaled_dimension(dim,(0.,0.,0.),(.0005,0.,0.),.0005,1e-8)
+        self.assertIn(str(restore),str(log.output))
+        self.assertEqual(dim.Move.call_count,2)
+
+    def test_dimension_failed_forward_write_is_not_replayed(self):
+        dim=Mock(TextPosition=(0.,0.,0.),Measurement=20.)
+        dim.GetBoundingBox.return_value=((0.,0.,0.),(1.,1.,0.))
+        dim.Move.side_effect=OSError("uncertain write")
+        with self.assertRaisesRegex(OSError,"uncertain write"):
+            backend._verify_scaled_dimension(dim,(0.,0.,0.),(.0005,0.,0.),.0005,1e-8)
+        dim.Move.assert_called_once()
 
     def exercise(self, failure, operation="publish", cleanup_error=False):
         with temp() as t:

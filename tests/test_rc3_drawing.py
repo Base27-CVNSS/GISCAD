@@ -77,6 +77,16 @@ class Drawing(TestCase):
                 self.assertAlmostEqual(dim.get_measurement()*dim.override().get("dimlfac",1),20)
                 self.assertAlmostEqual(dim.override().get("dimtxt")*factor,2.5*job["sheet"]["scale_denominator"])
                 self.assertAlmostEqual(dim.override().get("dimasz")*factor,1.8*job["sheet"]["scale_denominator"])
+                if unit!="mm":
+                    for key,physical in (("dimexe",1.25),("dimexo",.625),("dimgap",.625)):
+                        self.assertAlmostEqual(dim.override().get(key)*factor,physical*job["sheet"]["scale_denominator"])
+                    bad_style=dim.override()
+                    saved=bad_style.get("dimexe")
+                    bad_style.update({"dimexe":1.25})
+                    bad_style.commit()
+                    self.assertIn("dimension graphical lengths",dxf.audit(doc,job)["entity_errors"]["width"])
+                    bad_style.update({"dimexe":saved})
+                    bad_style.commit()
                 view=doc.layouts.get(dxf.LAYOUT).query(f'VIEWPORT[layer=="{dxf.VIEW_LAYER}"]')[0]
                 self.assertAlmostEqual(view.dxf.view_height*factor/view.dxf.height,job["sheet"]["scale_denominator"])
                 pdf=Path(t)/"sheet.pdf"

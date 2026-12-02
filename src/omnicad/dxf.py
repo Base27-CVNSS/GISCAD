@@ -17,6 +17,10 @@ FONT_STYLE="OMNICAD_TEXT"
 TYPE_NAMES={"line":"LINE", "circle":"CIRCLE", "arc":"ARC", "polyline":"LWPOLYLINE",
             "text":"TEXT", "linear_dimension":"DIMENSION"} | annotations.TYPES | primitives.TYPES
 
+# Physical lengths in mm at paper scale, independent of the model unit.
+DIMENSION_LENGTHS = {"dimtxt":2.5,"dimasz":1.8}
+NON_MM_DIMENSION_LENGTHS = {"dimexo":.625,"dimexe":1.25,"dimgap":.625}
+
 
 def plotsize(sheet):
     width,height=sheet["size_mm"]
@@ -77,7 +81,11 @@ def build(job):
         else:
             sheet=job.get("sheet",{})
             scale=units.viewport_scale(job)
-            override={"dimtxt":2.5*scale,"dimasz":1.8*scale,"dimtxsty":FONT_STYLE,"dimdec":2,"dimdsep":46,"dimzin":8}
+            lengths=DIMENSION_LENGTHS
+            if job["units"]!="mm":
+                lengths=lengths|NON_MM_DIMENSION_LENGTHS
+            override={key:value*scale for key,value in lengths.items()}
+            override.update(dimtxsty=FONT_STYLE,dimdec=2,dimdsep=46,dimzin=8)
             if job["version"] == 2:
                 override["dimlfac"] = units.dimension_factor(job)
                 override["dimdec"] = 4
@@ -176,10 +184,14 @@ def compare(spec, entity, tol, *, dimfactor=1., unit_mm=1., paper_scale=1.):
     if kind=="linear_dimension":
         if not close(entity.get_measurement(),spec["expected"]) or entity.dxf.text not in ("","<>"):
             bad.append("dimension measurement or override")
-        if (entity.override().get("dimpost") or "") != spec.get("display", ""):
+        style=entity.override()
+        if (style.get("dimpost") or "") != spec.get("display", ""):
             bad.append("dimension prefix or fit")
-        if not math.isclose(entity.override().get("dimlfac", 1), dimfactor, rel_tol=1e-12):
+        if not math.isclose(style.get("dimlfac", 1), dimfactor, rel_tol=1e-12):
             bad.append("dimension display scale")
+        if unit_mm!=1. and any(not math.isclose(style.get(key),value*paper_scale,rel_tol=1e-9)
+                              for key,value in (DIMENSION_LENGTHS|NON_MM_DIMENSION_LENGTHS).items()):
+            bad.append("dimension graphical lengths")
         if abs((entity.dxf.angle-spec.get("angle",0)+180)%360-180)>1e-6:
             bad.append("dimension angle")
     return bad

@@ -244,6 +244,43 @@ def _edit_inputs(c, rebind):
             c = rebind()
 
 
+def _verify_scaled_dimension(entity, origin, offset, distance, tolerance):
+    # Normalize the imported dimension's display block before comparing its
+    # coordinates. TextPosition alone is constrained by DIMTMOVE.
+    def snapshot():
+        return (tuple(entity.TextPosition), *map(tuple,entity.GetBoundingBox()))
+
+    entity.Update()
+    before=snapshot()
+    measurement=entity.Measurement
+    expected=tuple((x+distance,y,z) for x,y,z in before)
+    entity.Move(origin,offset)
+    primary=None
+    try:
+        entity.Update()
+        shifted=snapshot()
+        if any(math.dist(a,b)>=tolerance for a,b in zip(shifted,expected)):
+            raise RuntimeError(f"Dimension translation mismatch: expected {expected}, read {shifted}")
+        if not math.isclose(entity.Measurement,measurement,rel_tol=1e-12,abs_tol=0.):
+            raise RuntimeError("Dimension measurement changed during translation")
+    except Exception as exc:
+        primary=exc
+        raise
+    finally:
+        try:
+            entity.Move(offset,origin)
+            entity.Update()
+            restored=snapshot()
+            if any(math.dist(a,b)>=tolerance for a,b in zip(restored,before)):
+                raise RuntimeError(f"Dimension restoration mismatch: expected {before}, read {restored}")
+            if not math.isclose(entity.Measurement,measurement,rel_tol=1e-12,abs_tol=0.):
+                raise RuntimeError("Dimension measurement changed during restoration")
+        except Exception as restore:
+            if primary is None:
+                raise
+            logging.warning("Temporary dimension restoration also failed: %s",restore)
+
+
 def edit_samples(c, *, rebind=None, unit_mm=1.):
     from pythoncom import VT_ARRAY, VT_DISPATCH, VT_R8
     from win32com.client import VARIANT
@@ -270,16 +307,8 @@ def edit_samples(c, *, rebind=None, unit_mm=1.):
                     e.TextString = previous
                 ok = ok and e.TextString == previous
             elif unit_mm != 1. and kind in {"AcDbRotatedDimension","AcDbAlignedDimension"}:
-                # Native text placement is a measurable editable property.
-                # Dimension bounding boxes can be recomputed by AutoCAD.
-                previous = tuple(e.TextPosition)
-                changed = (previous[0]+distance,*previous[1:])
-                e.TextPosition = VARIANT(VT_ARRAY | VT_R8, changed)
-                try:
-                    ok = math.dist(e.TextPosition,changed)<tolerance
-                finally:
-                    e.TextPosition = VARIANT(VT_ARRAY | VT_R8, previous)
-                ok = ok and math.dist(e.TextPosition,previous)<tolerance
+                _verify_scaled_dimension(e,point(0),point(distance),distance,tolerance)
+                ok = True
             else:
                 previous = e.GetBoundingBox()[0][0]
                 e.Move(point(0), point(distance))
