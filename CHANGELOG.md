@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.3.0
+
+### 中文
+
+- 工程可靠性与智能标注升级。新增 OmniGB 五类专业制图配置、尺寸链校核及 OQA 证据检查。项目预设和条款适用性仍由工程人员复核。
+- 可对指定尺寸和引线进行避让排布。新增填充边界、内环、岛和尺寸延伸线检查，保留尺寸量值及见证点。
+- 支持五种模型单位及原生 CAD 图元，并可提取矢量 PDF 路径和文字用于叠图比较。
+- 修复部分原生文字无可用包围盒时的编辑验证。AutoCAD 2023 使用一张 2,059 实体的办公图验证 DWG 重开、八类实体抽验、DXF 回读和独立 A1 重打。
+- 相关历史反馈见 #2–#7。AutoCAD 2024/2027、多版本同机、LT 和其他 Agent 的实际运行范围见兼容性说明。
+
+### English
+
+- Engineering reliability and intelligent dimensioning update with five OmniGB drafting profiles, dimension-chain checks, and evidence in OQA. Project presets and clause applicability remain subject to professional review.
+- Layout for selected dimensions and leaders now checks filled hatch regions, holes, islands, and extension lines while preserving measurements and witnesses.
+- Draft in five model units with editable CAD entities. Extract vector paths and text from supported PDFs and compare aligned sheets.
+- Verify native text edits using its anchors when AutoCAD cannot provide valid extents. AutoCAD 2023 reopened a 2,059-entity office drawing, verified reversible edits across eight entity types, exported a DXF readback, and independently replotted A1.
+- Related feedback includes issues #2–#7. See the compatibility notes for AutoCAD 2024/2027, multi-version hosts, LT, and third-party agents.
+
 ## 1.3.0rc1
 
 - Normalized DXF audit coordinates before vector distance checks for compatibility with ezdxf's pure Python geometry backend.

@@ -1,21 +1,33 @@
-# V1.3 candidate · 制图配置与验收
+# V1.3.0 · 制图配置与验收
 
 ## 安装与回滚 / Installation and rollback
 
-Verify the wheel against the candidate's SHA-256 list. For the installation ZIP, open a terminal in the extracted project folder. Install it in a new Python 3.10+ environment. Keep the previous Skill directory and environment available for rollback. The candidate uses the same native safety circuit as RC4.
+Verify the wheel against the release SHA-256 list. For the installation ZIP, open a terminal in the extracted project folder. Install it in a new Python 3.10+ environment. Keep the previous Skill directory and environment available for rollback. The release uses the same native safety circuit as RC4.
 
 ```powershell
 python -m venv .venv-omnicad-v13
-$candidatePython = ".\.venv-omnicad-v13\Scripts\python.exe"
-$candidateWheel = ".\packages\omnicad_skill-1.3.0rc1-py3-none-any.whl"
-& $candidatePython -m pip install "$candidateWheel[intake,autocad]"
-& $candidatePython -m pip check
-& $candidatePython -m omnicad doctor --workspace .
+$releasePython = ".\.venv-omnicad-v13\Scripts\python.exe"
+$releaseWheel = ".\packages\omnicad_skill-1.3.0-py3-none-any.whl"
+& $releasePython -m pip install "$releaseWheel[intake,autocad]"
+& $releasePython -m pip check
+& $releasePython -m omnicad doctor --workspace .
 ```
 
 离线 DXF 可省略 `autocad` extra。原生 DWG 和 AutoCAD PDF 需 Windows 可访问的完整版 AutoCAD。AutoCAD LT 不进入 COM 路径。回滚时将 Agent 指回原 Skill 目录，使用此前的解释器和安装包。额外的安装、权限和版本冲突处理见[安装指南](install-v12.md)。
 
-独立下载 wheel 时，将 `$candidateWheel` 指向下载文件。Linux 的离线安装可使用 `python -m pip install './packages/omnicad_skill-1.3.0rc1-py3-none-any.whl[intake]'`。能力证据及已知限制见 [OmniGB 审计与兼容性](omnigb-rc1-audit.md)。
+独立下载 wheel 时，将 `$releaseWheel` 指向下载文件。Linux 的离线安装可使用 `python -m pip install './packages/omnicad_skill-1.3.0-py3-none-any.whl[intake]'`。能力证据及已知限制见 [OmniGB 审计与兼容性](omnigb-rc1-audit.md)。
+
+## 环境与复核范围 / Environment and review scope
+
+原生 DWG 保存与 CAD 打印已在 Windows 完整版 AutoCAD 2023 实测。AutoCAD 2024、2027及多版本同机待对应版本实机验证。LT 的交换流程为实验性，原生 COM 路径限完整版。Windows/Linux 测试覆盖 Python 3.10–3.14。macOS 的 Python 离线使用及第三方 Agent 联调待实测。
+
+如果 Agent 无法读取本地 Skill 或调用 CLI，请在同一解释器中运行 `python -m pip show omnicad-skill` 与 `python -m omnicad doctor --workspace .`。把 Skill 放在该 Agent 可读的目录，并在其可访问的环境中标准安装 wheel。云端沙箱需挂载或上传所需文件，Windows COM 任务需在可访问完整版 AutoCAD 的本机进程执行。
+
+If a macOS or cloud agent cannot find the Skill or CLI, confirm that the workspace can read the Skill directory and that the same Python environment can import the installed wheel. Use the commands above to check the environment. Cloud sessions need an explicit file upload or mount. Native COM executes on a Windows host with full AutoCAD.
+
+本工具提供工程绘图和验收辅助。办公建筑样本验证现有 CAD 文件的重开、可逆编辑、DXF 回读和打印一致性。源图工程单位及固定比例、机械 G1 等工程要求仍由相关项目人工签认。标准题录、工程算法及项目预设见 [OmniGB 审计与兼容性](omnigb-rc1-audit.md)。
+
+The office drawing is an existing-file handling and print-consistency sample. Its engineering units and fixed scale, and mechanical G1 sign-off, remain project-level professional review items. No engineering certification is implied.
 
 ## 从清单到出图 / Drafting workflow
 
@@ -67,6 +79,6 @@ Grade A errors fail DXF preflight or readback audit. Grade B records spatial and
 
 ### OmniGB source and reuse
 
-The public OmniSolidWorks-Skill OmniGB Core was reviewed at `cdd501e8443f224ec460d21bae7c24cb91defac8`. The candidate embeds its catalog and ISO paper data with its [MIT notice](../src/omnicad/OMNIGB_LICENSE.txt), and adapts the reviewed dimension-chain and lane concepts to DXF readback and paper-space geometry. SolidWorks-specific projection, BOM and balloon APIs remain in their original project. Only public catalog metadata is bundled. [Pinned upstream OmniGB code](https://github.com/Haruhi764/OmniSolidWorks-Skill/blob/cdd501e8443f224ec460d21bae7c24cb91defac8/scripts/omni_gb.py)
+The public OmniSolidWorks-Skill OmniGB Core was reviewed at `cdd501e8443f224ec460d21bae7c24cb91defac8`. V1.3.0 embeds its catalog and ISO paper data with its [MIT notice](../src/omnicad/OMNIGB_LICENSE.txt), and adapts the reviewed dimension-chain and lane concepts to DXF readback and paper-space geometry. SolidWorks-specific projection, BOM and balloon APIs remain in their original project. Only public catalog metadata is bundled. [Pinned upstream OmniGB code](https://github.com/Haruhi764/OmniSolidWorks-Skill/blob/cdd501e8443f224ec460d21bae7c24cb91defac8/scripts/omni_gb.py)
 
-See [verification scope and report binding](acceptance-v12.md) and [manifest v1/v2](manifest.md). Candidate host validation is recorded separately from offline tests.
+See [verification scope and report binding](acceptance-v12.md) and [manifest v1/v2](manifest.md). Native host validation is recorded separately from offline tests.

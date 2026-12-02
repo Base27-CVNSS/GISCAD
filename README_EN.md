@@ -20,7 +20,7 @@ OmniCAD is an open-source CAD automation skill for Codex, combining editable 2D 
 
 **V1.2.0** adds bounded native jobs, hash-verified checkpoints, acceptance profiles for five drawing disciplines, and page-by-page print comparison. See [installation and compatibility](references/install-v12.md).
 
-**V1.3.0rc1 candidate** ships the OmniGB catalog and discipline presets. Plan selected annotation moves in a separate manifest, then check measured geometry, dimension chains, fonts, sheet boundaries, and explicit process links. Official catalog evidence, project defaults, and clause review are tracked separately. See [candidate installation and drafting QA](references/drafting-v13.md).
+**V1.3.0 — Engineering Reliability & Intelligent Dimensioning Update** ships the OmniGB catalog and five drafting profiles. Plan selected dimensions and leaders around hatch regions and extension-line conflicts, then use OQA to check measurements, dimension chains, text, sheets, and process links. The release supports five model units, editable CAD entities, and vector PDF extraction and overlays. Engineering inputs, clause applicability, and sign-off require professional review. [Installation and drafting QA](references/drafting-v13.md)
 
 See the [OmniGB audit and compatibility matrix](references/omnigb-rc1-audit.md) for the tested AutoCAD scope and limits of dimension associativity.
 
@@ -107,15 +107,15 @@ The quantities illustrate task scale; **they are not benchmarked capacity limits
 
 Use a dedicated Python 3.10+ environment. Install the base package for DXF, add `intake` for PDF checks, and add `autocad` when using a licensed full Windows AutoCAD for native DWG and plotting. Run `python -m omnicad doctor --workspace .` before the first native job. See the [installation and diagnostics guide](references/install-v12.md).
 
-RC4 checks both DXF unit headers and adds native DXF multileaders, nested hatches, elliptical arcs, and explicit B-splines. PDF review handles page boxes, rotation, UserUnit and nested form geometry, with explicit clipping limitations. DWG editing and cross-version compatibility require native verification. See the [candidate workflow guide](references/rc3-workflows.md).
+See the [V1.3.0 installation, workflow and compatibility guide](references/drafting-v13.md).
 
 **Using Codex? Start here.**
 
-1. Download the [V1.2.0 release ZIP](https://github.com/Haruhi764/OmniCAD-Skill/releases/tag/v1.2.0) and verify its checksum using the [installation guide](references/install-v12.md).
+1. Download the [V1.3.0 installation ZIP](https://github.com/Haruhi764/OmniCAD-Skill/releases/tag/v1.3.0) and verify it against the release's `SHA256SUMS.txt`.
 2. Install the CLI in a separate Python 3.10+ environment as described in that guide.
 3. Enable the source folder containing [SKILL.md](SKILL.md) in a supported Codex skill directory. Keep only one active version.
 
-[Download release](https://github.com/Haruhi764/OmniCAD-Skill/releases/tag/v1.2.0) · [Install / upgrade / rollback](references/install-v12.md) · [LT experimental guide](references/lt-compatibility.md)
+[Download release](https://github.com/Haruhi764/OmniCAD-Skill/releases/tag/v1.3.0) · [Install / upgrade / rollback](references/drafting-v13.md) · [LT experimental guide](references/lt-compatibility.md)
 
 <details>
 <summary><strong>Developer walkthrough — build, check and publish a reproducible drawing</strong></summary>

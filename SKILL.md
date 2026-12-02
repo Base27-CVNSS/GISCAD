@@ -3,7 +3,7 @@ name: omnicad-skill
 description: Generate, revise and verify editable 2D CAD engineering drawings from reviewed dimensions. Use for DXF drafting, architectural and civil 2D geometry, mechanical shaft and flange drawings, bounded CAD revisions, dimension and layer checks, and Windows AutoCAD DWG/PDF publication and evidence audits.
 ---
 
-# OmniCAD
+# OmniCAD V1.3.0
 
 Use for editable 2D CAD deliverables and supported verification workflows. Do not use for general 3D, BIM, CNC programming, automatic image vectorization or engineering certification. Confirm missing dimensions rather than inventing them. Choose the least expensive review mode that meets the required evidence.
 

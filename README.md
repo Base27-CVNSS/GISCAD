@@ -20,7 +20,7 @@ OmniCAD 是我为 Codex 开发的开源 AI CAD 自动绘图 Skill，结合可编
 
 **V1.2.0** 增加原生任务超时与检查点、五类专业图纸验收、逐页打印对照。适用范围和升级方法见[安装与兼容性](references/install-v12.md)。
 
-**V1.3.0rc1 候选**内置 OmniGB 标准题录与专业制图配置。可在独立清单中排布指定尺寸和引线，检查原生测量、尺寸链、文字、图框与工艺节点连接。规范题录、项目预设与人工条款核查分别记录。候选安装和示例见[制图配置与验收](references/drafting-v13.md)。
+**V1.3.0 工程可靠性与智能标注升级**内置 OmniGB 标准题录与五类专业制图配置。可排布指定尺寸和引线、避让填充与延伸线冲突，并以 OQA 核查尺寸量值、尺寸链、文字、图框和工艺连接。支持五种模型单位、原生 CAD 图元、矢量 PDF 提取及叠图。工程参数、条款适用性和专业签认需人工复核。[制图配置与验收](references/drafting-v13.md)
 
 候选能力范围、AutoCAD 实测边界及尺寸关联限制见 [OmniGB 审计与兼容性](references/omnigb-rc1-audit.md)。
 
@@ -123,15 +123,15 @@ Manifest V2 支持五种模型单位，审计分别检查 `INSUNITS` 和 `MEASUR
 
 先在独立 Python 3.10+ 环境安装。仅做 DXF 时可用基础包，PDF 核验加 `intake`，原生 DWG / PDF 另需 Windows 完整版 AutoCAD 与 `autocad`。安装后运行 `python -m omnicad doctor --workspace .`，检查解释器、依赖、输出目录、COM 注册与中断标记。见[排查步骤](references/install-v12.md#diagnostics--诊断)。
 
-RC3 候选版的多单位 manifest、可编辑 DXF 图元、参考 PDF 对照和构建断点用法见 [RC3 能力与验收边界](references/rc3-workflows.md)。
+查看 [V1.3.0 安装、工作流与兼容性说明](references/drafting-v13.md)。
 
 **Codex 用户从这里开始。**
 
-1. 下载 [V1.2.0 Release 安装包](https://github.com/Haruhi764/OmniCAD-Skill/releases/tag/v1.2.0)，按[安装指南](references/install-v12.md)核对文件哈希。
+1. 下载 [V1.3.0 安装包](https://github.com/Haruhi764/OmniCAD-Skill/releases/tag/v1.3.0)，使用 Release 的 `SHA256SUMS.txt` 校验。
 2. 按指南在独立的 Python 3.10+ 环境安装 CLI。
 3. 将含 [SKILL.md](SKILL.md) 的源码文件夹启用到 Codex 支持的 Skill 目录，每次只启用一个同名版本。
 
-[下载正式版](https://github.com/Haruhi764/OmniCAD-Skill/releases/tag/v1.2.0) · [安装 / 升级 / 回滚](references/install-v12.md) · [LT 实验性方案](references/lt-compatibility.md)
+[下载正式版](https://github.com/Haruhi764/OmniCAD-Skill/releases/tag/v1.3.0) · [安装 / 升级 / 回滚](references/drafting-v13.md) · [LT 实验性方案](references/lt-compatibility.md)
 
 其他兼容 `SKILL.md` 的 Agent 按自己的 Skill 目录安装，再在其可访问的 Python 环境中执行 `python -m pip install "<skill_dir>[intake,autocad]"`。沙箱优先使用标准安装，避免 `pip install -e` 引用沙箱外目录。Python Scripts 未加入 PATH 时运行 `python -m omnicad`。多版本 CAD 环境先检查 `capabilities --year <年份>` 的注册目标。详见 [安装指南](references/install-v12.md)。
 
