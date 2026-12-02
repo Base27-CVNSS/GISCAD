@@ -153,11 +153,15 @@ def open_exact(app,path):
 
 
 def layout_to_pdf(c,pdf,sheet):
-    lay=c.Layouts.Item(LAYOUT)
-    c.ActiveLayout=lay
+    c.ActiveLayout=c.Layouts.Item(LAYOUT)
     c.MSpace=False
-    lay.ConfigName="DWG To PDF.pc3"
+    lay=c.ActiveLayout
+    if lay.Name != LAYOUT:
+        raise RuntimeError("AutoCAD did not activate the requested paper layout")
     lay.RefreshPlotDeviceInfo()
+    if str(lay.ConfigName).casefold()!="dwg to pdf.pc3":
+        lay.ConfigName="DWG To PDF.pc3"
+        lay.RefreshPlotDeviceInfo()
     w,h=sheet["size_mm"]
     candidates=[]
     for name in lay.GetCanonicalMediaNames():
@@ -355,6 +359,9 @@ class AutoCAD:
             app.Visible = True
             paths.add(work)
             c = open_exact(app, work)
+            if sheet:
+                c.Activate()
+                c=active(app,work)
             media = layout_to_pdf(c, pdf, sheet) if sheet else None
             paths.add(dwg)
             c.SaveAs(str(dwg), 64)  # ac2018_dwg

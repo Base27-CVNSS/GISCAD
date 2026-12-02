@@ -77,7 +77,7 @@ class Feedback(TestCase):
             ("ISO_full_bleed_A1_(841.00_x_594.00_MM)", [841,594],0),
         ):
             with self.subTest(name=name):
-                layout = Mock()
+                layout = Mock(Name=backend.LAYOUT)
                 layout.GetCanonicalMediaNames.return_value = ["ANSI_D_(34.00_x_22.00_Inches)",name]
                 document = Mock(Layouts=Mock(Item=Mock(return_value=layout)))
                 self.assertEqual(backend.layout_to_pdf(document,None,{"size_mm":size}),name)

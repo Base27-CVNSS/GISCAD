@@ -1,12 +1,13 @@
 """Independent geometry and document fixtures for RC4."""
 from pathlib import Path
 from unittest import TestCase
+from unittest.mock import Mock
 
 import ezdxf
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, RectangleObject, NumberObject
 
-from omnicad import capabilities, dxf, records, reference_pdf
+from omnicad import backend, capabilities, dxf, records, reference_pdf
 from omnicad.manifest import load
 from omnicad.native_worker import validate_output
 from test_v12 import ROOT, temp
@@ -14,6 +15,32 @@ from test_v121 import CLS
 
 
 class InstallationIdentity(TestCase):
+    def test_layout_refreshes_before_switching_devices(self):
+        class Layout:
+            Name=backend.LAYOUT
+            def __init__(self):
+                self.refreshes=0
+                self._device="Unconfigured"
+            def RefreshPlotDeviceInfo(self):
+                self.refreshes+=1
+            @property
+            def ConfigName(self):
+                return self._device
+            @ConfigName.setter
+            def ConfigName(self,name):
+                if not self.refreshes:
+                    raise AttributeError("Item.ConfigName cannot be set before refresh")
+                self._device=name
+            def GetCanonicalMediaNames(self):
+                return ["ISO_full_bleed_A1_(841.00_x_594.00_MM)"]
+        layout=Layout()
+        drawing=Mock(Layouts=Mock(Item=Mock(return_value=layout)))
+        backend.layout_to_pdf(drawing,None,{"size_mm":[841,594]})
+        self.assertEqual(layout.ConfigName,"DWG To PDF.pc3")
+        self.assertEqual(layout.refreshes,2)
+        backend.layout_to_pdf(drawing,None,{"size_mm":[841,594]})
+        self.assertEqual(layout.refreshes,3)
+
     def test_executable_metadata_overrides_folder_name_and_missing_metadata_refuses(self):
         server=r"C:\AutoCAD 2023\acad.exe"
         registry={"AutoCAD.Application\\CLSID":CLS,f"CLSID\\{CLS}\\LocalServer32":server}
