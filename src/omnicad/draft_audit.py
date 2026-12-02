@@ -167,9 +167,10 @@ def inspect(doc, job, entities):
     dimension_lines = []
     region = layout.view_region(job)
     critical_layers = {name.casefold() for name in config.get("critical_layers",[])}
-    for key,entity in entities.items():
+    obstacles, outlines, annotations, hatches = [], [], [], []
+    for key,entity in layout.model_entities(doc.modelspace(),entities):
         kind = specs.get(key,{}).get("type")
-        if kind in omnigb.DIMENSIONS and entity.dxftype() == "DIMENSION":
+        if entity.dxftype() == "DIMENSION":
             if (target := config.get("dimension_layer")) and entity.dxf.layer.casefold() != target.casefold():
                 _issue(findings,"dimension_layer","B",id=key,expected=target,actual=entity.dxf.layer)
             if kind in omnigb.LINEAR and entity.dimtype in (0,1):
@@ -182,6 +183,15 @@ def inspect(doc, job, entities):
             parts = [entity]
             if entity.dxf.layer.casefold() in critical_layers:
                 critical.extend((key, c,d) for c,d in layout.segments(entity, precision))
+        if entity.dxftype() == "HATCH":
+            hatches.append((key,layout.HatchRegion(entity,precision)))
+        else:
+            strokes = layout.obstacle_strokes(entity,parts,precision,tol)
+            obstacles.extend((key,s) for s in strokes)
+            if entity.dxftype() != "DIMENSION":
+                outlines.extend((key,s) for s in strokes)
+            if entity.dxftype() in {"DIMENSION","LEADER"}:
+                annotations.append((key,strokes))
         for part in (item for item in parts if item.dxftype() in layout.TEXT_TYPES):
             if problem := layout.font_problem(doc, part):
                 _issue(findings,"annotation_font","C",id=key,**problem)
@@ -194,6 +204,26 @@ def inspect(doc, job, entities):
         if len(ids) > 1:
             _issue(findings,"repeated_witnesses","B",ids=ids)
     _dimension_line_conflicts(dimension_lines,tol,findings)
+    for key,strokes in annotations:
+        for owner,hatch in hatches:
+            if any(hatch.hits(a,b,tol) for a,b,_ in strokes):
+                _issue(findings,"annotation_hatch_collision","A",ids=[key,owner])
+        for s in strokes:
+            a,b,witness = s
+            if witness is None:
+                continue
+            collisions = {owner for owner,o in obstacles
+                          if owner != key and layout.stroke_collision(s,o,tol)}
+            collisions.update(owner for owner,o in outlines if layout.extension_hits_outline(s,o,tol))
+            collisions.update(owner for owner,box in labels
+                              if owner != key and layout.segment_hits_box(a,b,box,tol))
+            collisions.update(owner for owner,hatch in hatches if hatch.hits(a,b,tol))
+            for owner in sorted(collisions):
+                _issue(findings,"dimension_extension_collision","A",ids=[key,owner],witness=list(witness))
+    for key,box in labels:
+        for owner,hatch in hatches:
+            if hatch.hits_box(box,tol):
+                _issue(findings,"annotation_hatch_collision","A",ids=[key,owner],part="text")
     labels.sort(key=lambda item:item[1][0].x)
     for index,(key,box) in enumerate(labels):
         for next_index in range(index+1,len(labels)):

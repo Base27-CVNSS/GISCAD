@@ -232,7 +232,7 @@ def plot(c, target, *, rebind):
 EDITABLE_KINDS = {"AcDbLine", "AcDbCircle", "AcDbArc", "AcDbPolyline", "AcDbText", "AcDbMText",
                   "AcDbHatch", "AcDbRotatedDimension", "AcDbAlignedDimension", "AcDbFcf",
                   "AcDb3PointAngularDimension", "AcDbRadialDimension", "AcDbDiametricDimension",
-                  "AcDbMLeader", "AcDbLeader", "AcDbEllipse", "AcDbSpline"}
+                  "AcDbMLeader", "AcDbLeader", "AcDbEllipse", "AcDbSpline", "AcDbBlockReference"}
 
 
 def _edit_inputs(c, rebind):
@@ -247,7 +247,7 @@ def _edit_inputs(c, rebind):
                 entity = model.Item(index)
                 kind = entity.ObjectName
                 if kind in EDITABLE_KINDS and kind not in candidates:
-                    candidates[kind] = entity
+                    candidates[kind] = (index, entity)
             return selection_sets, candidates
         except Exception as exc:
             state = _transient_read(exc)
@@ -295,6 +295,32 @@ def _verify_scaled_dimension(entity, origin, offset, distance, tolerance):
             logging.warning("Temporary dimension restoration also failed: %s",restore)
 
 
+def _verify_anchor_move(entity, kind, origin, offset, distance, tolerance):
+    # TEXT with left justification uses its insertion point. Aligned/Fit TEXT
+    # has two anchors, other justified TEXT is positioned by alignment point.
+    names = ["InsertionPoint"]
+    if kind == "AcDbText" and entity.Alignment:
+        names = (["InsertionPoint", "TextAlignmentPoint"] if entity.Alignment in (3,5)
+                 else ["TextAlignmentPoint"])
+    def snapshot():
+        content = entity.Name if kind == "AcDbBlockReference" else entity.TextString
+        return [tuple(getattr(entity, name)) for name in names], content
+
+    before, content = snapshot()
+    expected = [(x+distance,y,z) for x,y,z in before]
+    def check(points, stage):
+        actual, current = snapshot()
+        if content != current or any(math.dist(a,b) >= tolerance for a,b in zip(points,actual)):
+            raise RuntimeError(f"{kind} {stage} mismatch at {entity.Handle}")
+
+    entity.Move(origin,offset)
+    try:
+        check(expected,"translation")
+    finally:
+        entity.Move(offset,origin)
+        check(before,"restoration")
+
+
 def edit_samples(c, *, rebind=None, unit_mm=1.):
     from pythoncom import VT_ARRAY, VT_DISPATCH, VT_R8
     from win32com.client import VARIANT
@@ -307,11 +333,16 @@ def edit_samples(c, *, rebind=None, unit_mm=1.):
     pick = selection_sets.Add("OmniCADVerification_" + uuid4().hex)
     primary_error = None
     try:
-        for kind, e in candidates.items():
+        for kind, (index,e) in candidates.items():
+            logging.getLogger(__name__).info("Edit sample index=%s kind=%s handle=%s layer=%s",
+                                             index,kind,e.Handle,e.Layer)
             pick.AddItems(VARIANT(VT_ARRAY | VT_DISPATCH, (e,)))
             if pick.Count != 1:
                 raise RuntimeError(f"Could not select {kind}")
-            if kind == "AcDbFcf":
+            if kind in {"AcDbText","AcDbMText","AcDbBlockReference"}:
+                _verify_anchor_move(e,kind,point(0),point(distance),distance,tolerance)
+                ok = True
+            elif kind == "AcDbFcf":
                 previous = e.TextString
                 changed = previous + " "
                 e.TextString = changed

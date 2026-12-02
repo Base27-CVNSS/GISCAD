@@ -156,7 +156,7 @@ class EditProxyTests(TestCase):
             if move_error:
                 raise move_error
             point[0] += end[0] - start[0]
-        entity = SimpleNamespace(ObjectName="AcDbLine", Handle="AB", Move=Mock(side_effect=move),
+        entity = SimpleNamespace(ObjectName="AcDbLine", Handle="AB", Layer="0", Move=Mock(side_effect=move),
                                  GetBoundingBox=lambda: ((point[0], 0, 0), (2, 2, 0)))
         selection = Mock(Count=1)
         collection = Mock()

@@ -5,14 +5,14 @@ import math
 
 from ezdxf import bbox, path
 from ezdxf.fonts import fonts
-from ezdxf.math import Vec2
+from ezdxf.math import Vec2, is_point_in_polygon_2d
 
 from . import dimensions, omnigb, units
 from .formal import drawing_text
 
 
 TEXT_TYPES = {"TEXT", "MTEXT", "ATTRIB"}
-OUTLINES = {"LINE", "LWPOLYLINE", "CIRCLE", "ARC", "ELLIPSE", "SPLINE"}
+OUTLINES = {"LINE", "LWPOLYLINE", "CIRCLE", "ARC", "ELLIPSE", "SPLINE", "HATCH"}
 
 
 @lru_cache(maxsize=32)
@@ -86,16 +86,141 @@ def crosses(a, b, c, d, tol):
     return 0 < t < 1 and 0 < u < 1
 
 
+class HatchRegion:
+    """Projected material footprint. Pattern strokes never define obstacles."""
+    def __init__(self, entity, precision):
+        self.rings = []
+        for boundary in entity.paths.rendering_paths(entity.dxf.hatch_style):
+            loop = path.from_hatch_boundary_path(boundary, entity.ocs(), entity.dxf.elevation.z)
+            for subpath in loop.sub_paths():
+                ring = list(map(Vec2, subpath.flattening(precision, segments=8)))
+                if len(ring) < 3:
+                    raise ValueError(f"Degenerate hatch boundary on {entity.dxf.handle}")
+                if ring[-1] != ring[0]:
+                    ring.append(ring[0])
+                self.rings.append(ring)
+        self.edges = [(a,b) for ring in self.rings for a,b in zip(ring,ring[1:])]
+
+    def contains(self, point, tol):
+        depth = 0
+        for ring in self.rings:
+            side = is_point_in_polygon_2d(point, ring, tol)
+            if side == 0:
+                return False
+            depth += side > 0
+        return bool(depth % 2)
+
+    def hits(self, a, b, tol):
+        direction = b-a
+        if direction.magnitude <= tol:
+            return self.contains(a,tol)
+        # Split at vertex contacts too: a diagonal may enter and leave a
+        # polygon precisely through its vertices without a proper crossing.
+        cuts = [0.,1.]
+        for c,d in self.edges:
+            if crosses(a,b,c,d,tol):
+                return True
+            edge = d-c
+            denom = direction.det(edge)
+            if denom:
+                t = (c-a).det(edge)/denom
+                u = (c-a).det(direction)/denom
+                if 0 < t < 1 and 0 <= u <= 1:
+                    cuts.append(t)
+        cuts.sort()
+        return any(self.contains(a+direction*((t+u)/2),tol)
+                   for t,u in zip(cuts,cuts[1:]) if (u-t)*direction.magnitude > tol)
+
+    def hits_box(self, box, tol):
+        a,b = box
+        corners = (a,Vec2(a.x,b.y),b,Vec2(b.x,a.y),a)
+        return (any(self.hits(c,d,tol) for c,d in zip(corners,corners[1:]))
+                or any(segment_hits_box(c,d,box,tol) for c,d in self.edges)
+                or self.contains((a+b)*.5,tol))
+
+
 def segments(entity, precision):
+    if entity.dxftype() == "HATCH":
+        return HatchRegion(entity,precision).edges
+    if entity.dxftype() == "LEADER":
+        points = list(map(Vec2,entity.vertices))
+        return list(zip(points,points[1:]))
     if entity.dxftype() not in OUTLINES:
         return []
     points = list(map(Vec2, path.make_path(entity).flattening(precision, segments=4)))
     return list(zip(points, points[1:]))
 
 
+def dimension_strokes(entity, parts, tol):
+    """Full measurement line and actual rendered extension strokes (offsets,
+    overshoots and suppressed sides included). Third field is the witness."""
+    a,b = Vec2(entity.dxf.defpoint2),Vec2(entity.dxf.defpoint3)
+    axis = Vec2.from_deg_angle(entity.dxf.angle) if entity.dimtype == 0 else (b-a).normalize()
+    normal = Vec2(-axis.y,axis.x)
+    base = Vec2(entity.dxf.defpoint)
+    strokes = [(a+normal*(base-a).dot(normal), b+normal*(base-b).dot(normal), None)]
+    for part in parts:
+        if part.dxftype() != "LINE":
+            continue
+        start,end = Vec2(part.dxf.start),Vec2(part.dxf.end)
+        delta = end-start
+        if delta.magnitude <= tol or abs(delta.dot(normal)) <= tol:
+            continue
+        direction = delta.normalize()
+        for witness in (a,b):
+            if abs((start-witness).det(direction)) <= tol:
+                strokes.append((start,end,witness))
+                break
+    return strokes
+
+
+def stroke_collision(first, second, tol):
+    a,b,w = first
+    c,d,v = second
+    # Adjacent dimensions may intentionally use the same extension line.
+    if w is not None and v is not None and w.distance(v) <= tol:
+        if abs((b-a).normalize().det((d-c).normalize())) < 1e-10:
+            return False
+    return crosses(a,b,c,d,tol)
+
+
+def extension_hits_outline(stroke, edge, tol):
+    # A polyline or approximated curve may have a vertex exactly on the
+    # extension. Test its vertices as well as the open segment interiors.
+    a,b,w = stroke
+    c,d,_ = edge
+    if w is None:
+        return False
+    delta = b-a
+    length = delta.magnitude
+    if length <= tol:
+        return False
+    direction = delta/length
+    for p in (c,d):
+        offset = p-a
+        if (tol < offset.dot(direction) < length-tol and abs(offset.det(direction)) <= tol
+                and p.distance(w) > tol):
+            return True
+    return False
+
+
+def obstacle_strokes(entity, parts, precision, tol):
+    if entity.dxftype() == "DIMENSION" and entity.dimtype in (0,1):
+        return dimension_strokes(entity,parts,tol)
+    return [(a,b,None) for a,b in _line_parts(parts,precision)]
+
+
 def dimension_graphics(entity):
     return [part for part in entity.virtual_entities() if part.dxftype() != "POINT"
             and part.dxf.layer.casefold() != "defpoints"]
+
+
+def model_entities(model, indexed):
+    known = {e.dxf.handle for e in indexed.values()}
+    yield from indexed.items()
+    for entity in model:
+        if entity.dxf.handle not in known:
+            yield "#" + entity.dxf.handle, entity
 
 
 def view_region(job):
@@ -148,13 +273,19 @@ def plan(job, doc):
     precision = max(tol, scale*.05)
     pitch = omnigb.style(job)["lane_pitch"]*scale
     max_lanes = config.get("max_lanes", 12)
-    obstacles, text_boxes = [], []
+    obstacles, outlines, text_boxes, hatches = [], [], [], []
     font_findings = []
-    for key, entity in entities.items():
+    for key, entity in model_entities(model,entities):
         if key in requested | leaders:
             continue
         parts = dimension_graphics(entity) if entity.dxftype() == "DIMENSION" else [entity]
-        obstacles.extend(_line_parts(parts, precision))
+        if entity.dxftype() == "HATCH":
+            hatches.append(HatchRegion(entity,precision))
+        else:
+            strokes = obstacle_strokes(entity,parts,precision,tol)
+            obstacles.extend(strokes)
+            if entity.dxftype() != "DIMENSION":
+                outlines.extend(strokes)
         for part in _label_parts(parts):
             problem = font_problem(doc, part)
             if problem:
@@ -190,15 +321,17 @@ def plan(job, doc):
             entity = dimensions.draw(model, candidate, {"layer": spec["layer"]}, job, FONT_STYLE)
             parts = dimension_graphics(entity)
             label = bounds(_label_parts(parts))
-            strokes = _line_parts(parts, precision)
+            strokes = dimension_strokes(entity,parts,tol)
             all_bounds = bounds(parts)
             model.delete_entity(entity)
-            # Dimension-block LINEs include extension lines. Collisions are tested
-            # on the dimension line itself; extension lines touch their witnesses.
-            d1, d2 = (p + normal*(base-p).dot(normal) for p in (a,b))
             if (not label or not all_bounds or not inside(all_bounds, region, tol)
-                    or any(overlaps(label, box, tol) or segment_hits_box(d1,d2,box,tol) for box in text_boxes)
-                    or any(segment_hits_box(c,d,label,tol) or crosses(d1,d2,c,d,tol) for c,d in obstacles)):
+                    or any(overlaps(label, box, tol) or any(segment_hits_box(x,y,box,tol)
+                           for x,y,_ in strokes) for box in text_boxes)
+                    or any(segment_hits_box(c,d,label,tol) for c,d,_ in obstacles)
+                    or any(stroke_collision(s,o,tol) for s in strokes for o in obstacles)
+                    or any(extension_hits_outline(s,o,tol) for s in strokes if s[2] is not None for o in outlines)
+                    or any(h.hits_box(label,tol) or any(h.hits(x,y,tol) for x,y,_ in strokes)
+                           for h in hatches)):
                 continue
             spec["base"] = list(base)
             obstacles.extend(strokes)
@@ -226,10 +359,11 @@ def plan(job, doc):
             edges = list(zip(cads,cads[1:]))
             if any(c.distance(d) <= tol for c,d in edges) or not inside(bounds_points(cads),region,tol):
                 continue
-            if any(any(crosses(c,d,x,y,tol) for x,y in obstacles) or
+            if any(any(crosses(c,d,x,y,tol) for x,y,_ in obstacles) or
+                   any(h.hits(c,d,tol) for h in hatches) or
                    any(segment_hits_box(c,d,box,tol) for box in text_boxes) for c,d in edges):
                 continue
-            obstacles.extend(edges)
+            obstacles.extend((c,d,None) for c,d in edges)
             spec[field] = list(map(list,cads))
             if spec[field] != old:
                 report["changes"].append({"id": key,"field":field,"before":old,"after":spec[field]})

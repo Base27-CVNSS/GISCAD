@@ -1,5 +1,6 @@
 """Private subprocess entry point; controlled inputs from the supervisor only."""
 import json
+import logging
 from pathlib import Path
 import sys
 import traceback
@@ -27,6 +28,7 @@ def validate_output(result):
 
 
 def main():
+    logging.basicConfig(level=logging.INFO)
     request = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     output = Path(sys.argv[2])
     try:

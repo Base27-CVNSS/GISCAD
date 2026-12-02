@@ -213,6 +213,7 @@ class Lifecycle(TestCase):
         class Dim:
             ObjectName="AcDbRotatedDimension"
             Handle="A4"
+            Layer="DIMS"
             Measurement=20.
             x=2.
             updated=False
