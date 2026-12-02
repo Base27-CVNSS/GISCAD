@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 from omnicad import backend
 from test_v12 import temp
+from test_v121 import ComError
 
 
 class CAD:
@@ -91,6 +92,45 @@ class Document:
 
 
 class Lifecycle(TestCase):
+    def test_cleanup_rebinds_busy_close_and_preserves_foreign_tab(self):
+        with temp() as t:
+            root=Path(t).resolve()
+            cad=CAD(root,"unused")
+            work=root/"working.dxf"
+            initial=Document(cad,work)
+            replacement=Document(cad,work)
+            cad.documents.append(initial)
+            close=Document.Close
+            def rejected(document,save):
+                if document is initial:
+                    cad.documents[cad.documents.index(document)]=replacement
+                    raise ComError(-2147418111)
+                close(document,save)
+            with patch.object(Document,"Close",autospec=True,side_effect=rejected) as calls, \
+                    patch.object(backend.time,"sleep"):
+                with backend.owned_documents(cad) as paths:
+                    paths.add(work)
+            self.assertEqual([c.args for c in calls.call_args_list],[(initial,False),(replacement,False)])
+            self.assertEqual(cad.documents,[cad.original])
+
+    def test_cleanup_does_not_replay_busy_close_if_document_is_gone(self):
+        with temp() as t:
+            root=Path(t).resolve()
+            cad=CAD(root,"unused")
+            work=root/"working.dxf"
+            own=Document(cad,work)
+            cad.documents.append(own)
+            def rejected(document,_save):
+                self.assertIs(document,own)
+                cad.documents.remove(document)
+                raise ComError(-2147418111)
+            with patch.object(Document,"Close",autospec=True,side_effect=rejected) as calls, \
+                    patch.object(backend.time,"sleep"):
+                with backend.owned_documents(cad) as paths:
+                    paths.add(work)
+            calls.assert_called_once_with(own,False)
+            self.assertEqual(cad.documents,[cad.original])
+
     def exercise_close(self, close_state, *, after_edit=False):
         with temp() as t:
             root = Path(t).resolve()

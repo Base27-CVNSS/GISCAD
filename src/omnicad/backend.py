@@ -345,25 +345,46 @@ def owned_documents(app):
         raise
     finally:
         errors = []
-        open_documents = []
-        # Take a snapshot before any Close changes collection indices. Avoid
-        # ModelSpace: even a damaged document must be eligible for cleanup.
+        remaining = paths.copy()
+        # Take a fresh snapshot before each sweep. A Close can invalidate
+        # other proxies, and only a rejected (busy) Close may be retried.
         for attempt in range(2):
+            unresolved = []
+            retry = False
             try:
                 docs = app.Documents
                 open_documents = [docs.Item(index) for index in range(docs.Count)]
-                break
             except Exception as exc:
-                if attempt or (classify(exc) != "busy" and not isinstance(exc, AttributeError)):
+                if attempt or not _transient_read(exc):
                     errors.append(exc)
                     break
                 time.sleep(.35)
-        for doc in open_documents:
-            try:
-                if Path(doc.FullName).resolve() in paths:
+                continue
+            for doc in open_documents:
+                try:
+                    path = Path(doc.FullName).resolve()
+                except Exception as exc:
+                    if _transient_read(exc) and not attempt:
+                        retry = True
+                    else:
+                        unresolved.append(exc)
+                    continue
+                if path not in remaining:
+                    continue
+                try:
                     doc.Close(False)
-            except Exception as exc:
-                errors.append(exc)
+                except Exception as exc:
+                    if classify(exc)=="busy" and not attempt:
+                        retry = True
+                    else:
+                        unresolved.append(exc)
+                        remaining.remove(path)
+                else:
+                    remaining.remove(path)
+            errors.extend(unresolved)
+            if not retry or not remaining:
+                break
+            time.sleep(.35)
         for error in errors:
             logging.warning("Native document cleanup could not finish: %s", error)
         if errors and cause is None:

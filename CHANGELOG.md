@@ -9,6 +9,7 @@
 - Match inch-labelled full-bleed media by physical size, preserve islands in multi-boundary DXF hatches, and include implicitly closed PDF fill edges in vector comparisons.
 - Write and audit DXF measurement standards for metric and imperial drawings, with physically consistent hatch spacing.
 - Convert non-mm dimension extension lengths, offsets, and text gaps at paper scale. Verify native dimension translation and restoration after normalizing the display block, using the text anchor, both bounds, and the measurement.
+- Re-enumerate task-owned documents once after a rejected busy cleanup call, and close only an exact path that is still open.
 - Add candidate native DXF MLEADER, solid and nested hatch, elliptical arcs and explicit B-splines. DWG editability requires host verification.
 - Normalize PDF CropBox, page rotation and UserUnit coordinates, traverse nested Form geometry, and explicitly flag unresolved clipping and visibility. Include page metrics and text-position markers in review outputs.
 - Validate the type and contents of native artifacts before making a success checkpoint.
