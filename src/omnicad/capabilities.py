@@ -1,11 +1,147 @@
 """Product identity, installed-host discovery and conservative capability negotiation."""
 from dataclasses import asdict, dataclass
+import ntpath
+import os
 import re
 import sys
 from pathlib import Path
 
 PRODUCTS = ("autocad", "lt", "unknown")
 BACKENDS = ("auto", "com", "exchange")
+AUTOCAD_PROGID = "AutoCAD.Application"
+
+
+def platform_name():
+    """Platform for capability routing; callers can inject it in isolation."""
+    return sys.platform
+
+
+class VersionConflict(ValueError):
+    """A requested AutoCAD release cannot be used before any drawing write."""
+
+
+@dataclass(frozen=True)
+class ComRegistration:
+    curver: str = ""
+    clsid: str = ""
+    local_server32: str = ""
+    executable: str = ""
+    year: int | None = None
+    status: str = "incomplete"
+    progid: str = AUTOCAD_PROGID
+
+    def report(self):
+        return {**asdict(self), "evidence": "read_only_com_registration"}
+
+
+@dataclass(frozen=True)
+class ComRoute:
+    registration: ComRegistration
+    year: int
+    executable: str
+    allow_launch: bool = True
+
+    @property
+    def progid(self):
+        return self.registration.progid
+
+    def report(self):
+        return {**self.registration.report(), "requested_year": self.year,
+                "connection_mode": "attach_or_launch" if self.allow_launch else "attach_only"}
+
+
+def _registry_default(key):
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, key, 0, winreg.KEY_READ) as handle:
+            value, _ = winreg.QueryValueEx(handle, "")
+    except OSError:
+        return ""
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _server_executable(command):
+    # LocalServer32 can be quoted or a legacy unquoted path followed by options.
+    value = os.path.expandvars(command).strip()
+    match = re.match(r'(?i)^(?:"([^"]+\.exe)"|([^"]+?\.exe))(?=\s|$)', value)
+    return (match[1] or match[2]) if match else ""
+
+
+def _executable_year(exe):
+    match = re.search(r"(?i)(?:^|[\\/])AutoCAD(?:\s+LT)?\s+(20\d{2})(?=$|[\\/])", exe)
+    return int(match[1]) if match else None
+
+
+RELEASE_PROGIDS = {year: f"{AUTOCAD_PROGID}.{version}" for year, version in (
+    (2021, "24.0"), (2022, "24.1"), (2023, "24.2"), (2024, "24.3"),
+    (2025, "25.0"), (2026, "25.1"), (2027, "26.0"),
+)}
+
+
+def _com_registration(progid, read=None, path_exists=None):
+    """Read the effective HKCR view used by this interpreter; never call COM."""
+    if read is None and platform_name() != "win32":
+        return ComRegistration(status="unsupported_platform", progid=progid)
+    read = read or _registry_default
+    path_exists = path_exists or (lambda exe: Path(exe).is_file())
+    curver = read(progid + r"\CurVer")
+    clsid = read(progid + r"\CLSID")
+    # CurVer is diagnostic. Our actual COM call uses the base ProgID;
+    # do not authorize it using another ProgID's CLSID.
+    if not re.fullmatch(r"\{[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\}", clsid):
+        return ComRegistration(curver=curver, clsid=clsid, progid=progid)
+    server = read("CLSID\\" + clsid + r"\LocalServer32")
+    exe = _server_executable(server)
+    year = _executable_year(exe)
+    if not year and exe:
+        known = {h.year for h in installed_windows() if h.product == "autocad" and h.year
+                 and ntpath.normcase(h.executable) == ntpath.normcase(exe)}
+        year = next(iter(known)) if len(known) == 1 else None
+    verified = (ntpath.isabs(exe) and ntpath.basename(exe).casefold() == "acad.exe"
+                and path_exists(exe) and year is not None)
+    return ComRegistration(curver, clsid, server, exe, year if verified else None,
+                           "identified" if verified else "incomplete", progid)
+
+
+def com_registration(*, read=None, path_exists=None):
+    return _com_registration(AUTOCAD_PROGID, read, path_exists)
+
+
+def version_registration(year):
+    progid = RELEASE_PROGIDS.get(year)
+    return _com_registration(progid) if progid else None
+
+
+def require_registered_year(year, registration=None):
+    if year is None:
+        full = {h.year for h in installed_windows() if h.product == "autocad" and h.year is not None}
+        if len(full)>1:
+            raise VersionConflict("Multiple full AutoCAD releases are installed. Select a release with --year "
+                                  "or open the preserved DXF manually.")
+        return None
+    specific = version_registration(year)
+    expected = set()
+    if specific and specific.status == "identified":
+        expected = {ntpath.normcase(host.executable) for host in installed_windows()
+                    if host.product == "autocad" and host.year == year and ntpath.isabs(host.executable)}
+        # Resolve the exact executable in the versioned CLSID against installed
+        # inventory. A directory's name alone cannot authorize this route.
+        if specific.year == year and ntpath.normcase(specific.executable) in expected:
+            return ComRoute(specific, year, specific.executable)
+    target = registration if registration is not None else com_registration()
+    if target.status == "identified" and target.year == year:
+        return ComRoute(target, year, target.executable)
+    if specific and specific.clsid and specific.status == "identified" and len(expected)==1:
+        # An overwritten LocalServer32 is unsafe for activation. Resolving the
+        # known CLSID from the ROT cannot start a process, and the returned
+        # application must match the installed executable before any write.
+        return ComRoute(specific, year, next(iter(expected)), allow_launch=False)
+    actual = f"AutoCAD {target.year}" if target.status == "identified" else "unverified"
+    raise VersionConflict(
+        f"AutoCAD {year} requested; Windows COM registration target is {actual}. "
+        "No verified version-specific COM route was available. "
+        "Open the original input manually in the requested AutoCAD release."
+    )
 
 @dataclass(frozen=True)
 class Host:
@@ -67,7 +203,7 @@ def acadver_year(version):
 
 def installed_windows():
     """Read registered product information; no COM attach, launch or registry writes."""
-    if sys.platform != "win32":
+    if platform_name() != "win32":
         return []
     import winreg
     found = {}
@@ -146,7 +282,10 @@ def session_identity(application):
         pass
     known = set(facts) - {"unknown"}
     product = next(iter(known)) if len(known) == 1 else "unknown"
-    return Host(product, release_year(exe) or acadver_year(version), sys.platform, version, exe, "live_com_identity")
+    reported_year = acadver_year(version)
+    path_year = _executable_year(exe)
+    year = None if reported_year and path_year and reported_year != path_year else reported_year or path_year
+    return Host(product, year, platform_name(), version, exe, "live_com_identity")
 
 def probe_session_file(path):
     """Read a native in-application diagnostic; treat it as user-supplied evidence."""
@@ -163,7 +302,7 @@ def probe_session_file(path):
 def choose(hosts, backend="auto", product="auto", year=None, platform=None):
     if backend not in BACKENDS or product not in ("auto", "autocad", "lt"):
         raise ValueError("Invalid backend/product preference")
-    platform = platform or sys.platform
+    platform = platform or platform_name()
     options = [h for h in hosts if product == "auto" or h.product == product]
     if year is not None:
         options = [h for h in options if h.year == year]
@@ -182,7 +321,7 @@ def choose(hosts, backend="auto", product="auto", year=None, platform=None):
 
 def publication_route(hosts, backend, product, year, experimental_lt, platform=None):
     """Keep the established COM entry point and require explicit LT opt-in."""
-    platform = platform or sys.platform
+    platform = platform or platform_name()
     if backend == "exchange" or product == "lt" or experimental_lt:
         if (backend, product, experimental_lt) != ("exchange", "lt", True):
             raise ValueError("Experimental LT requires --backend exchange --product lt --experimental-lt")

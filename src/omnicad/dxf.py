@@ -1,6 +1,5 @@
 """Editable 2D drafting and QA using portable DXF entities."""
 from collections import Counter
-from itertools import combinations
 from pathlib import Path
 import math
 
@@ -8,14 +7,15 @@ import ezdxf
 from ezdxf import bbox
 
 from .manifest import validate
-from . import annotations
+from . import annotations, primitives
+from . import units
 
 APPID="OMNICAD"
 LAYOUT="OMNICAD_SHEET"
 VIEW_LAYER="_OMNICAD_VIEWPORT"
 FONT_STYLE="OMNICAD_TEXT"
 TYPE_NAMES={"line":"LINE", "circle":"CIRCLE", "arc":"ARC", "polyline":"LWPOLYLINE",
-            "text":"TEXT", "linear_dimension":"DIMENSION"}
+            "text":"TEXT", "linear_dimension":"DIMENSION"} | annotations.TYPES | primitives.TYPES
 
 
 def plotsize(sheet):
@@ -40,13 +40,13 @@ def build(job):
     validate(job)
     d=ezdxf.new("R2018")
     d.header["$LASTSAVEDBY"] = ""
-    d.units=4
+    d.units=units.INSUNITS[job["units"]]
     d.header["$PSLTSCALE"]=0
     d.header["$MEASUREMENT"]=1
     d.appids.new(APPID)
     d.styles.new(FONT_STYLE,dxfattribs={"font":job.get("font","Arial.ttf")})
     for name,pattern in (("CENTER",[30,18,-4,4,-4]),("DASHED",[18,12,-6])):
-        d.linetypes.new(name,dxfattribs={"pattern":pattern})
+        d.linetypes.new(name,dxfattribs={"pattern":[part/units.MM[job["units"]] for part in pattern]})
     for name,attrs in job["layers"].items():
         d.layers.new(name,dxfattribs={"color":attrs.get("color",7),
                                      "lineweight":attrs.get("weight",25),
@@ -56,7 +56,9 @@ def build(job):
         a={"layer":spec["layer"]}
         kind=spec["type"]
         if kind in annotations.TYPES:
-            entity=annotations.draw(m,spec,a,job.get("sheet",{}).get("scale_denominator",1))
+            entity=annotations.draw(m,spec,a,units.viewport_scale(job))
+        elif kind in primitives.TYPES:
+            entity=primitives.draw(m,spec,a)
         elif kind=="line":
             entity=m.add_line(spec["start"],spec["end"],dxfattribs=a)
         elif kind=="circle":
@@ -67,10 +69,17 @@ def build(job):
             entity=m.add_lwpolyline(spec["points"],close=spec.get("closed",False),dxfattribs=a)
         elif kind=="text":
             entity=m.add_text(spec["text"],dxfattribs=a|{"height":spec["height"],"insert":spec["insert"],"style":FONT_STYLE})
+            if job["version"] == 2:
+                entity.dxf.rotation = spec.get("rotation",0)
+                entity.dxf.oblique = spec.get("oblique",0)
+                entity.set_placement(spec["insert"], align=primitives.ALIGN[spec.get("align","LEFT")])
         else:
             sheet=job.get("sheet",{})
-            scale=sheet.get("scale_denominator",1)
+            scale=units.viewport_scale(job)
             override={"dimtxt":2.5*scale,"dimasz":1.8*scale,"dimtxsty":FONT_STYLE,"dimdec":2,"dimdsep":46,"dimzin":8}
+            if job["version"] == 2:
+                override["dimlfac"] = units.dimension_factor(job)
+                override["dimdec"] = 4
             if sheet.get("architectural_ticks",False):
                 override["dimblk"]="ARCHTICK"
             if "display" in spec:
@@ -94,7 +103,7 @@ def build(job):
             layout.add_text(s,dxfattribs={"insert":(right-155,y),"height":h,"style":FONT_STYLE,"layer":"_OMNICAD_FRAME"})
         center,size=sheet_geometry(sheet)
         layout.add_viewport(center=center,size=size,view_center_point=sheet["view_center"],
-                            view_height=size[1]*sheet["scale_denominator"],
+                            view_height=size[1]*units.viewport_scale(job),
                             dxfattribs={"layer":VIEW_LAYER,"flags":16384})
         d.layouts.set_active_layout(LAYOUT)
         d.header["$TILEMODE"]=0
@@ -119,27 +128,40 @@ def indexed(space):
     return ids
 
 
-def compare(spec, entity, tol):
+def compare(spec, entity, tol, *, dimfactor=1.):
     def close(actual, expected):
         if isinstance(expected,(list,tuple)):
-            return math.dist(tuple(actual)[:len(expected)], tuple(expected))<=tol
+            values = tuple(actual)
+            target = (*expected, *(0. for _ in values[len(expected):]))
+            return math.dist(values,target)<=tol
         return abs(actual-expected)<=tol
 
-    if entity.dxftype()!=(TYPE_NAMES | annotations.TYPES)[spec["type"]] or entity.dxf.layer.casefold()!=spec["layer"].casefold():
+    if entity.dxftype()!=TYPE_NAMES[spec["type"]] or entity.dxf.layer.casefold()!=spec["layer"].casefold():
         return ["type or layer"]
     if entity.dxf.color!=256 or entity.dxf.lineweight!=-1 or entity.dxf.linetype.upper()!="BYLAYER":
         return ["ByLayer properties"]
+    if entity.dxf.is_supported("extrusion") and not close(entity.dxf.extrusion,(0.,0.,1.)):
+        return ["non-planar extrusion"]
+    if spec["type"] == "polyline" and abs(entity.dxf.elevation)>tol:
+        return ["polyline elevation"]
     kind=spec["type"]
     if kind in annotations.TYPES:
         return annotations.compare(spec, entity, close)
+    if kind in primitives.TYPES:
+        return primitives.compare(spec, entity, close)
     attrs={"line":[("start","start"),("end","end")],
            "linear_dimension":[("defpoint2","start"),("defpoint3","end")],
            "circle":[("center","center"),("radius","radius")],
            "arc":[("center","center"),("radius","radius")],
-           "text":[("insert","insert"),("height","height")]}.get(kind,[])
+           "text":[("height","height")]}.get(kind,[])
     bad=[key for attr,key in attrs if not close(entity.dxf.get(attr),spec[key])]
-    if kind=="text" and (entity.dxf.text!=spec["text"] or entity.dxf.style!=FONT_STYLE):
-        bad.append("text or style")
+    if kind=="text":
+        align, position, _ = entity.get_placement()
+        if (entity.dxf.text!=spec["text"] or entity.dxf.style!=FONT_STYLE or not close(position,spec["insert"])
+                or align!=primitives.ALIGN[spec.get("align","LEFT")]
+                or abs((entity.dxf.rotation-spec.get("rotation",0)+180)%360-180)>1e-6
+                or abs(entity.dxf.oblique-spec.get("oblique",0))>1e-6):
+            bad.append("text, position or style")
     if kind=="arc":
         for att in ("start_angle","end_angle"):
             if abs((entity.dxf.get(att)-spec[att]+180)%360-180)>1e-6:
@@ -154,6 +176,8 @@ def compare(spec, entity, tol):
             bad.append("dimension measurement or override")
         if (entity.override().get("dimpost") or "") != spec.get("display", ""):
             bad.append("dimension prefix or fit")
+        if not math.isclose(entity.override().get("dimlfac", 1), dimfactor, rel_tol=1e-12):
+            bad.append("dimension display scale")
         if abs((entity.dxf.angle-spec.get("angle",0)+180)%360-180)>1e-6:
             bad.append("dimension angle")
     return bad
@@ -177,9 +201,26 @@ def duplicates(entities):
 
 
 def text_collisions(entities,tol):
-    ext=[(k,bbox.extents([v])) for k,v in entities.items() if v.dxftype()=="TEXT"]
-    return [[a,b] for (a,x),(b,y) in combinations(ext,2) if x.has_data and y.has_data and all(
-        min(x.extmax[i],y.extmax[i])-max(x.extmin[i],y.extmin[i])>tol for i in range(2))]
+    ext = []
+    for key, entity in entities.items():
+        if entity.dxftype() == "TEXT":
+            box = bbox.extents([entity])
+            if box.has_data:
+                ext.append((key, box))
+    ordered = sorted(range(len(ext)), key=lambda i: ext[i][1].extmin.x)
+    overlaps = []
+    for pos, left in enumerate(ordered):
+        box = ext[left][1]
+        for index in range(pos + 1, len(ordered)):
+            right = ordered[index]
+            other = ext[right][1]
+            if other.extmin.x >= box.extmax.x - tol:
+                break
+            if min(box.extmax.x, other.extmax.x) - other.extmin.x > tol and (
+                min(box.extmax.y, other.extmax.y) - max(box.extmin.y, other.extmin.y) > tol
+            ):
+                overlaps.append((min(left, right), max(left, right)))
+    return [[ext[i][0], ext[j][0]] for i, j in sorted(overlaps)]
 
 
 def check_sheet(doc, job):
@@ -204,13 +245,13 @@ def check_sheet(doc, job):
     checks=(math.dist(tuple(v.dxf.center)[:2],center),
             math.dist((v.dxf.width,v.dxf.height),size),
             math.dist(tuple(v.dxf.view_center_point)[:2],sheet["view_center"]),
-            abs(v.dxf.view_height-v.dxf.height*sheet["scale_denominator"]))
-    tol=job.get("tolerance_mm",.01)
-    if max(checks)>tol or doc.layers.get(VIEW_LAYER).dxf.plot:
+            abs(v.dxf.view_height-v.dxf.height*units.viewport_scale(job)))
+    tol=units.model_tolerance(job)
+    if max(checks[:2])>job.get("tolerance_mm",.01) or max(checks[2:])>tol or doc.layers.get(VIEW_LAYER).dxf.plot:
         result.append("model viewport position, scale, or print setting")
     box=bbox.extents(doc.modelspace())
     cx,cy=sheet["view_center"]
-    w,h=(x*sheet["scale_denominator"]/2 for x in size)
+    w,h=(x*units.viewport_scale(job)/2 for x in size)
     if box.has_data and (box.extmin.x<cx-w-tol or box.extmax.x>cx+w+tol or
                          box.extmin.y<cy-h-tol or box.extmax.y>cy+h+tol):
         result.append("geometry outside viewport")
@@ -221,14 +262,14 @@ def audit(doc,job):
     from .formal import internal_notes
 
     validate(job)
-    tol=job.get("tolerance_mm",.01)
+    tol=units.model_tolerance(job)
     m=doc.modelspace()
     check=doc.audit()
     ids=indexed(m)
     issues={}
     for spec in job["entities"]:
         key=spec["id"]
-        bad=compare(spec,ids[key],tol) if key in ids else ["missing"]
+        bad=compare(spec,ids[key],tol,dimfactor=units.dimension_factor(job)) if key in ids else ["missing"]
         if bad:
             issues[key]=bad
     layer_errors=[]
@@ -240,7 +281,10 @@ def audit(doc,job):
         if (got.color,got.lineweight,got.linetype.upper())!=(a.get("color",7),a.get("weight",25),a.get("linetype","CONTINUOUS").upper()):
             layer_errors.append(name)
     expected={entity["id"] for entity in job["entities"]}
-    return {"units_mm":doc.units==4,"entity_errors":issues,"unexpected_ids":sorted(set(ids)-expected),
+    unit_check = {"units_mm":doc.units==4}
+    if job["version"] == 2:
+        unit_check.update(units_match=doc.units==units.INSUNITS[job["units"]], model_units=job["units"])
+    return {**unit_check,"entity_errors":issues,"unexpected_ids":sorted(set(ids)-expected),
             "untagged_model_entities":len(m)-len(ids),"layers_bad":layer_errors,"sheet_errors":check_sheet(doc,job),
             "duplicates":duplicates(ids), "possible_text_overlaps":text_collisions(ids,tol),
             "audit_errors":len(check.errors),"audit_fixes":len(check.fixes),"internal_notes":internal_notes(doc),

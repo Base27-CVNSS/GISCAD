@@ -1,13 +1,17 @@
 """Backend boundary and the opt-in AutoCAD Windows adapter."""
+from contextlib import contextmanager
+import logging
+import math
+import ntpath
 import re
-import sys
 import time
 from pathlib import Path
 from typing import Protocol
+from uuid import uuid4
 
 from .dxf import LAYOUT
 from .records import copy_new, digest
-from .capabilities import session_identity
+from .capabilities import AUTOCAD_PROGID, VersionConflict, platform_name, require_registered_year, session_identity
 from .supervisor import classify
 
 
@@ -16,40 +20,67 @@ class CadBackend(Protocol):
         """Return artifacts and independently verified capabilities."""
 
 
+def _transient_read(exc):
+    if isinstance(exc, AttributeError):
+        return "stale_proxy"
+    return "busy" if classify(exc) == "busy" else None
+
+
 def ready_identity(app):
     """Wait briefly for read-only COM startup queries. Never replay a CAD write."""
-    for attempt in range(12):
+    for attempt in range(2):
         try:
             host = session_identity(app)
             if host.product == "autocad":
                 _ = app.Documents.Count
             return host
         except Exception as exc:
-            if classify(exc) != "busy" or attempt == 11:
+            if classify(exc) != "busy" or attempt == 1:
                 raise
             time.sleep(.35)
 
 
-def connect(expected_year=None):
-    if sys.platform!="win32":
-        raise ValueError("AutoCAD COM requires Windows")
+def _connect(client, expected_year):
+    selected = require_registered_year(expected_year)
+    progid = selected.progid if selected else AUTOCAD_PROGID
     try:
-        import pywintypes
-        import win32com.client
-    except ImportError as e:
-        raise ValueError("AutoCAD COM requires the [autocad] extra") from e
-    try:
-        app = win32com.client.GetActiveObject("AutoCAD.Application")
-    except pywintypes.com_error as e:
-        if e.hresult!=-2147221021:  # MK_E_UNAVAILABLE, no registered running object
+        app = client.GetActiveObject(progid)
+    except Exception as exc:
+        if ((getattr(exc, "hresult", 0) or 0) & 0xffffffff) != 0x800401E3:
             raise
-        app = win32com.client.Dispatch("AutoCAD.Application")
+        if selected and not selected.allow_launch:
+            raise VersionConflict(
+                f"No running AutoCAD {expected_year} is visible through {progid}. "
+                "The registration cannot safely launch it. Open the original input in the requested version."
+            ) from exc
+        # Recheck after ROT lookup. A concurrent registration change must not
+        # redirect a version-specific launch.
+        if require_registered_year(expected_year) != selected:
+            raise VersionConflict("COM registration changed during lookup. Keep the DXF and retry after inspecting doctor.")
+        app = client.Dispatch(progid) if progid == AUTOCAD_PROGID else client.DispatchEx(progid)
     host = ready_identity(app)
+    specific_path_mismatch = (progid != AUTOCAD_PROGID and
+                              ntpath.normcase(host.executable) != ntpath.normcase(selected.executable))
+    if expected_year is not None and (host.year != expected_year or host.product != "autocad" or specific_path_mismatch):
+        actual = f"{host.product} {host.year}" if host.year is not None else "unverified"
+        raise VersionConflict(
+            f"AutoCAD {expected_year} requested; the COM session returned {actual} "
+            "with an incompatible version, product or executable identity. "
+            "No drawing was opened or changed. Open the original input manually in the requested release."
+        )
     if host.product != "autocad":
         raise RuntimeError("Live host identity is not confirmed full AutoCAD; use DXF exchange")
-    if expected_year is not None and host.year != expected_year:
-        raise RuntimeError("Live AutoCAD release does not match requested release")
     return app
+
+
+def connect(expected_year=None):
+    if platform_name() != "win32":
+        raise ValueError("AutoCAD COM requires Windows")
+    try:
+        import win32com.client
+    except ImportError as exc:
+        raise ValueError("AutoCAD COM requires the [autocad] extra") from exc
+    return _connect(win32com.client, expected_year)
 
 
 def active(app, expected):
@@ -65,15 +96,17 @@ def active(app, expected):
         return True
 
     last = None
+    previous_state = None
     for _ in range(15):
+        read_failure = None
         try:
             candidate = app.ActiveDocument
             if matches(candidate):
                 return candidate
         except Exception as exc:
-            if classify(exc) != "busy" and not isinstance(exc, AttributeError):
+            if not _transient_read(exc):
                 raise
-            last = exc
+            read_failure = exc
         try:
             documents = app.Documents
             for index in range(documents.Count):
@@ -81,12 +114,20 @@ def active(app, expected):
                     candidate = documents.Item(index)
                     if matches(candidate):
                         return candidate
-                except AttributeError as exc:
-                    last = exc
+                except Exception as exc:
+                    if not _transient_read(exc):
+                        raise
+                    read_failure = exc
         except Exception as exc:
-            if classify(exc) != "busy" and not isinstance(exc, AttributeError):
+            if not _transient_read(exc):
                 raise
-            last = exc
+            read_failure = exc
+        state = _transient_read(read_failure) if read_failure else None
+        if read_failure is not None:
+            last = read_failure
+            if state == previous_state:
+                break
+        previous_state = state
         time.sleep(.4)
     raise RuntimeError(f"Could not bind exact AutoCAD document {expected.name}") from last
 
@@ -94,15 +135,18 @@ def active(app, expected):
 def open_exact(app,path):
     # Closing the last drawing can invalidate the collection briefly. Retry
     # resolving the method, not invoking an open that may already have succeeded.
-    for i in range(12):
+    previous_state = None
+    for i in range(3):
         try:
             method=app.Documents.Open
             break
         except Exception as exc:
-            if not isinstance(exc, AttributeError) and classify(exc) != "busy":
+            state = _transient_read(exc)
+            if not state:
                 raise
-            if i==11:
+            if i==2 or state==previous_state:
                 raise RuntimeError("AutoCAD Documents.Open is unavailable") from exc
+            previous_state = state
             time.sleep(.4)
     method(str(path.resolve()),False)
     return active(app,path)
@@ -117,16 +161,17 @@ def layout_to_pdf(c,pdf,sheet):
     w,h=sheet["size_mm"]
     candidates=[]
     for name in lay.GetCanonicalMediaNames():
-        media=re.search(r"\(([\d.]+)_x_([\d.]+)_MM\)",name)
+        media=re.search(r"\((\d+(?:\.\d+)?)_x_(\d+(?:\.\d+)?)_(MM|Inches)\)",name,re.IGNORECASE)
         if not media or "full_bleed" not in name.lower():
             continue
-        a,b=map(float,media.groups())
+        factor = 25.4 if media[3].casefold()=="inches" else 1.
+        a,b=(float(value)*factor for value in media.groups()[:2])
         if abs(a-w)<.1 and abs(b-h)<.1:
             candidates.append((0,name))
         elif abs(a-h)<.1 and abs(b-w)<.1:
             candidates.append((1,name))
     if not candidates:
-        raise ValueError("No matching full-bleed ISO media on DWG To PDF.pc3")
+        raise ValueError("No matching full-bleed media for these physical dimensions on DWG To PDF.pc3")
     rotation,name=min(candidates)
     lay.CanonicalMediaName=name
     lay.PlotRotation=rotation
@@ -141,136 +186,229 @@ def layout_to_pdf(c,pdf,sheet):
     return name
 
 
-def plot(c, target):
+def plot(c, target, *, rebind):
+    """Plot once and return an exact, live proxy after the plot boundary."""
+    c.Activate()  # PlotToFile requires its drawing to be active.
+    c = rebind()
     original = c.GetVariable("BACKGROUNDPLOT")
+    engine = c.Plot
+    primary = None
     try:
         c.SetVariable("BACKGROUNDPLOT", 0)
-        if not c.Plot.PlotToFile(str(target), "DWG To PDF.pc3") or target.stat().st_size == 0:
+        if not engine.PlotToFile(str(target), "DWG To PDF.pc3") or target.stat().st_size == 0:
             raise RuntimeError("AutoCAD did not write a valid-sized PDF")
+    except Exception as exc:
+        primary = exc
+        raise
     finally:
-        c.SetVariable("BACKGROUNDPLOT", original)
+        try:
+            c = rebind()
+            c.SetVariable("BACKGROUNDPLOT", original)
+        except Exception as restore:
+            if primary is not None:
+                logging.warning("Could not restore CAD plot setting after plot failure: %s", restore)
+            else:
+                raise
+    return c
 
 
-def edit_samples(c):
+EDITABLE_KINDS = {"AcDbLine", "AcDbCircle", "AcDbArc", "AcDbPolyline", "AcDbText", "AcDbMText",
+                  "AcDbHatch", "AcDbRotatedDimension", "AcDbAlignedDimension", "AcDbFcf"}
+
+
+def _edit_inputs(c, rebind):
+    """Resolve read-only COM access before creating a selection set or editing."""
+    previous_state = None
+    for attempt in range(3):
+        try:
+            selection_sets = c.SelectionSets
+            model = c.ModelSpace
+            candidates = {}
+            for index in range(model.Count):
+                entity = model.Item(index)
+                kind = entity.ObjectName
+                if kind in EDITABLE_KINDS and kind not in candidates:
+                    candidates[kind] = entity
+            return selection_sets, candidates
+        except Exception as exc:
+            state = _transient_read(exc)
+            if not state or rebind is None or attempt == 2 or state == previous_state:
+                raise
+            previous_state = state
+            time.sleep(.35)
+            c = rebind()
+
+
+def edit_samples(c, *, rebind=None, unit_mm=1.):
     from pythoncom import VT_ARRAY, VT_DISPATCH, VT_R8
     from win32com.client import VARIANT
 
     point = lambda x: VARIANT(VT_ARRAY | VT_R8, (x, 0., 0.))
-    accepted = {"AcDbLine", "AcDbCircle", "AcDbArc", "AcDbPolyline", "AcDbText", "AcDbMText",
-                "AcDbHatch", "AcDbRotatedDimension", "AcDbAlignedDimension", "AcDbFcf"}
+    distance = .5 / unit_mm
+    tolerance = 1e-5 / unit_mm
     verified = {}
-    pick = c.SelectionSets.Add("OmniCADVerification")
+    selection_sets, candidates = _edit_inputs(c, rebind)
+    pick = selection_sets.Add("OmniCADVerification_" + uuid4().hex)
+    primary_error = None
     try:
-        model = c.ModelSpace
-        for i in range(model.Count):
-            e = model.Item(i)
-            kind = e.ObjectName
-            if kind not in accepted or kind in verified:
-                continue
+        for kind, e in candidates.items():
             pick.AddItems(VARIANT(VT_ARRAY | VT_DISPATCH, (e,)))
             if pick.Count != 1:
                 raise RuntimeError(f"Could not select {kind}")
             if kind == "AcDbFcf":
                 previous = e.TextString
                 changed = previous + " "
+                e.TextString = changed
                 try:
-                    e.TextString = changed
                     ok = e.TextString == changed
                 finally:
                     e.TextString = previous
                 ok = ok and e.TextString == previous
+            elif unit_mm != 1. and kind in {"AcDbRotatedDimension","AcDbAlignedDimension"}:
+                # Native text placement is a measurable editable property.
+                # Dimension bounding boxes can be recomputed by AutoCAD.
+                previous = tuple(e.TextPosition)
+                changed = (previous[0]+distance,*previous[1:])
+                e.TextPosition = VARIANT(VT_ARRAY | VT_R8, changed)
+                try:
+                    ok = math.dist(e.TextPosition,changed)<tolerance
+                finally:
+                    e.TextPosition = VARIANT(VT_ARRAY | VT_R8, previous)
+                ok = ok and math.dist(e.TextPosition,previous)<tolerance
             else:
                 previous = e.GetBoundingBox()[0][0]
+                e.Move(point(0), point(distance))
                 try:
-                    e.Move(point(0), point(.5))
-                    ok = abs(e.GetBoundingBox()[0][0]-previous-.5) < 1e-5
+                    ok = abs(e.GetBoundingBox()[0][0]-previous-distance) < tolerance
                 finally:
-                    e.Move(point(.5), point(0))
-                ok = ok and abs(e.GetBoundingBox()[0][0]-previous) < 1e-5
+                    e.Move(point(distance), point(0))
+                ok = ok and abs(e.GetBoundingBox()[0][0]-previous) < tolerance
             if not ok:
                 raise RuntimeError(f"Native edit and restore failed: {kind}")
             verified[kind] = e.Handle
             pick.Clear()
+    except Exception as exc:
+        primary_error = exc
+        raise
     finally:
-        pick.Delete()
+        try:
+            pick.Delete()
+        except Exception:
+            if primary_error is None:
+                raise
     return verified
+
+
+@contextmanager
+def owned_documents(app):
+    """Clean up opened documents from an exclusively created job directory."""
+    paths = set()
+    cause = None
+    try:
+        yield paths
+    except BaseException as exc:
+        cause = exc
+        raise
+    finally:
+        errors = []
+        open_documents = []
+        # Take a snapshot before any Close changes collection indices. Avoid
+        # ModelSpace: even a damaged document must be eligible for cleanup.
+        for attempt in range(2):
+            try:
+                docs = app.Documents
+                open_documents = [docs.Item(index) for index in range(docs.Count)]
+                break
+            except Exception as exc:
+                if attempt or (classify(exc) != "busy" and not isinstance(exc, AttributeError)):
+                    errors.append(exc)
+                    break
+                time.sleep(.35)
+        for doc in open_documents:
+            try:
+                if Path(doc.FullName).resolve() in paths:
+                    doc.Close(False)
+            except Exception as exc:
+                errors.append(exc)
+        for error in errors:
+            logging.warning("Native document cleanup could not finish: %s", error)
+        if errors and cause is None:
+            raise RuntimeError("Native document cleanup could not finish") from errors[0]
 
 
 class AutoCAD:
     """AutoCAD is launched/attached only when this adapter is invoked explicitly."""
 
-    def __init__(self, expected_year=None):
+    def __init__(self, expected_year=None, unit_mm=1.):
         self.expected_year = expected_year
+        self.unit_mm = unit_mm
 
     def publish(self,seed,destination,sheet,verify_native=False):
         destination=destination.resolve()
+        app=connect(self.expected_year)
         destination.mkdir()
         work=destination/"working.dxf"
         copy_new(seed,work)
-        app=connect(self.expected_year)
-        app.Visible=True
-        c=open_exact(app,work)
         dwg,pdf,export=(destination/name for name in ("drawing.dwg","sheet.pdf","readback.dxf"))
-        media=None
-        if sheet:
-            media=layout_to_pdf(c,pdf,sheet)
-        c.SaveAs(str(dwg),64)  # ac2018_dwg
-        c=active(app,dwg)
-        # Keep a known work document open while reopening the saved DWG. Some
-        # versions do not expose Documents.Open with AutoCAD Start active.
-        open_exact(app,work)
-        c.Close(False)
-        c=open_exact(app,dwg)
-        count=c.ModelSpace.Count
-        if c.ReadOnly:
-            raise RuntimeError("New DWG reopened read-only")
-        output = {"dwg":str(dwg),"pdf":str(pdf) if sheet else None,"readback":str(export),
-                  "host":session_identity(app).report(),
-                  "editable_reopened":True,"model_entities":count,"media":media}
-        primary_error = None
-        try:
+        with owned_documents(app) as paths:
+            app.Visible = True
+            paths.add(work)
+            c = open_exact(app, work)
+            media = layout_to_pdf(c, pdf, sheet) if sheet else None
+            paths.add(dwg)
+            c.SaveAs(str(dwg), 64)  # ac2018_dwg
+            c = active(app, dwg)
+            # Keep a work document open while reopening the persisted DWG.
+            open_exact(app, work)
+            c.Close(False)
+            paths.remove(dwg)
+            paths.add(dwg)
+            c = open_exact(app, dwg)
+            count = c.ModelSpace.Count
+            if c.ReadOnly:
+                raise RuntimeError("New DWG reopened read-only")
+            output = {"dwg": str(dwg), "pdf": str(pdf) if sheet else None, "readback": str(export),
+                      "host": session_identity(app).report(),
+                      "editable_reopened": True, "model_entities": count, "media": media}
             if sheet:
                 from .pdfquality import repair_plot
 
                 raw = destination/"raw-plot.pdf"
-                plot(c,raw)
+                c=plot(c,raw,rebind=lambda: active(app,dwg))
                 output["pdf_structure_repair"] = repair_plot(raw,pdf)
                 if not pdf.exists():
                     copy_new(raw,pdf)
             if verify_native:
-                output["edit_samples"] = edit_samples(c)
+                c=active(app,dwg)
+                options={"unit_mm":self.unit_mm} if self.unit_mm!=1. else {}
+                output["edit_samples"] = edit_samples(c, rebind=lambda: active(app,dwg), **options)
+                c=active(app,dwg)
                 c.Close(False)
+                paths.remove(dwg)
+                paths.add(dwg)
                 c = open_exact(app,dwg)
                 if sheet:
                     replot = destination/"independent.pdf"
-                    plot(c,replot)
+                    c=plot(c,replot,rebind=lambda: active(app,dwg))
                     output["replot"] = str(replot)
                     output["replot_sha256"] = digest(replot)
+            paths.add(export)
             c.SaveAs(str(export),65)
-            c = active(app,export)
-        except Exception as exc:
-            primary_error = exc
-            raise
-        finally:
-            try:
-                try:
-                    c.Close(False)
-                finally:
-                    active(app,work).Close(False)
-            except Exception:
-                if primary_error is None:
-                    raise
+            active(app,export)
         return output
 
     def readback(self,source,destination):
         """Export a trusted local DWG copy; leave the original unchanged."""
         destination=destination.resolve()
+        app=connect(self.expected_year)
         destination.mkdir()
         work,export=(destination/name for name in ("working.dwg","readback.dxf"))
         copy_new(source,work)
-        app=connect(self.expected_year)
-        app.Visible=True
-        c=open_exact(app,work)
-        c.SaveAs(str(export),65)
-        active(app,export).Close(False)
+        with owned_documents(app) as paths:
+            app.Visible = True
+            paths.add(work)
+            c = open_exact(app, work)
+            paths.add(export)
+            c.SaveAs(str(export), 65)
+            active(app, export)
         return export

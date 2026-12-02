@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def recipe(name):
-    return json.loads((ROOT/"examples"/(name+".json")).read_text())
+    return json.loads((ROOT/"examples"/(name+".json")).read_text(encoding="utf-8"))
 
 
 def tagged(document):

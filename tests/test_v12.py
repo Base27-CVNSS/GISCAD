@@ -113,7 +113,7 @@ class CapabilityTests(unittest.TestCase):
                                           "--product","lt","--year","2027","--backend","exchange","--experimental-lt"])
             # Explicitly model a requested Windows LT host on every CI runner.
             with patch("omnicad.capabilities.installed_windows", return_value=[]), \
-                    patch("omnicad.capabilities.sys.platform", "win32"), \
+                    patch("omnicad.capabilities.platform_name", return_value="win32"), \
                     patch("omnicad.supervisor.execute",side_effect=AssertionError("No COM for LT")):
                 result,status=cli.run(args)
             self.assertEqual(status,2)
@@ -144,7 +144,7 @@ class CapabilityTests(unittest.TestCase):
                     "--product", "lt", "--year", "2027", "--backend",
                     "exchange", "--experimental-lt"])
                 with patch("omnicad.capabilities.installed_windows", return_value=[]), \
-                        patch("omnicad.capabilities.sys.platform", platform), \
+                        patch("omnicad.capabilities.platform_name", return_value=platform), \
                         patch("omnicad.supervisor.execute", side_effect=AssertionError("No COM for LT")):
                     result, status = cli.run(args)
                 self.assertEqual(status, 2)

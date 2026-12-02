@@ -4,6 +4,34 @@
 
 - Clarify the supported drafting scope and limitations in both READMEs, with illustrative L1–L5 task levels. Add lightweight scope assessment to the agent skill while preserving required evidence gates and distinguishing defects from feature requests.
 
+- For an overwritten version-specific AutoCAD registration, allow a verified running instance to be attached through the ROT without launching another version. A missing or wrong instance leaves the DXF available for manual handoff.
+- Continue searching the document collection past a transiently busy tab. Bind the plot engine after activating the exact drawing.
+- Match inch-labelled full-bleed media by physical size, preserve islands in multi-boundary DXF hatches, and include implicitly closed PDF fill edges in vector comparisons.
+
+## 1.2.1rc3
+
+- Track and clean up task-owned AutoCAD documents from the first open through publication and DXF readback. Preserve the first exception, and log cleanup failures and retain artifacts.
+- Keep a task-owned DWG in cleanup tracking until `Close(False)` succeeds at either reopen. If Close raises, cleanup checks the live document collection before attempting to close any remaining task-owned tab.
+- Prefer the installed release's verified COM ProgID for explicit years. Confirm its live product, release, and executable. Keep the existing compatible base route and refuse ambiguous binding before changing a drawing.
+- Provide shareable `doctor` output and an opt-in running-session probe that never launches AutoCAD.
+- Add DXF build checkpoints and versioned intake caches. Audit the DXF database once per OQA invocation and accelerate text overlap detection. Add Lite, Standard, Advanced, and automatic execution depth.
+- Add manifest v2 model and dimension display units with millimetre paper, alongside native DXF ellipse, spline, leader, multi-ring pattern hatch, and TEXT placement controls.
+- Add review-only vector PDF comparison with similarity or affine controls, holdout checks, reported unsupported operators, vector differences, and PNG overlays. MLEADER and cross-version native assurance remain gated.
+
+## 1.2.1rc2
+
+- Isolate simulated platform discovery from the interpreter and its native file-lock implementation.
+- Resolve the exact AutoCAD document after every plot, including independent verification and publication without edit sampling. Preserve existing output when plotting or verification fails.
+- Add the `doctor` environment check and actionable COM version-conflict diagnostics.
+- Reject PDF crop boxes displaced from their media boxes, including equal-size crops.
+- Add reproducible synthetic benchmarks and isolated, experimental unit, entity and vector-PDF prototypes.
+
+## 1.2.1rc1
+
+- #2 Read the effective AutoCAD COM registration before explicitly versioned native jobs. Report installation, registration and live-session evidence separately. Refuse release conflicts before drawing operations and preserve the input DXF.
+- #3 Rebind the saved DWG after plotting. Retry only pre-edit COM reads when a proxy is stale or busy. Keep already generated DWG and PDF on acceptance failure.
+- #7 Document the end-to-end workflow, manifest and mechanical inputs, revision boundaries, standard installations in sandboxed agents, and troubleshooting for multiple AutoCAD releases.
+
 ## 1.2.0
 
 - Bound native AutoCAD jobs with timeouts, per-user locking, fault isolation and hash-verified checkpoints. Confirm the full product in the active COM session.

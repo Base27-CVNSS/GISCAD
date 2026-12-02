@@ -11,7 +11,8 @@ def check_pdf(path,sheet,tolerance_mm=.5):
     pages=pdf_info(path,include_text=False)["pages"]
     expected=sheet["sheet"]["size_mm"]
     matches=[len(pages)==1, all(abs(a-b)<=tolerance_mm for a,b in zip(pages[0]["size_mm"],expected)) if pages else False,
-             all(abs(a-b)<=tolerance_mm for a,b in zip(pages[0]["crop_mm"],expected)) if pages else False]
+             all(abs(a-b)<=tolerance_mm for a,b in zip(pages[0]["crop_mm"],expected)) if pages else False,
+             all(abs(a)<=tolerance_mm for a in pages[0]["crop_edge_delta_mm"]) if pages else False]
     return {"pages":pages,"expected_mm":expected,"paper_and_crop_ok":all(matches),
             "visual_review_needed":True}
 
