@@ -152,6 +152,19 @@ def open_exact(app,path):
     return active(app,path)
 
 
+def save_as(document, destination, format_code, *, rebind):
+    """Resolve a possibly stale method before invoking the save exactly once."""
+    try:
+        method = document.SaveAs
+    except Exception as exc:
+        if not _transient_read(exc):
+            raise
+        logging.warning("Rebinding native document before %s: %s", destination.name, exc)
+        time.sleep(.35)
+        method = rebind().SaveAs
+    method(str(destination), format_code)
+
+
 def layout_to_pdf(c,pdf,sheet):
     c.ActiveLayout=c.Layouts.Item(LAYOUT)
     c.MSpace=False
@@ -218,6 +231,7 @@ def plot(c, target, *, rebind):
 
 EDITABLE_KINDS = {"AcDbLine", "AcDbCircle", "AcDbArc", "AcDbPolyline", "AcDbText", "AcDbMText",
                   "AcDbHatch", "AcDbRotatedDimension", "AcDbAlignedDimension", "AcDbFcf",
+                  "AcDb3PointAngularDimension", "AcDbRadialDimension", "AcDbDiametricDimension",
                   "AcDbMLeader", "AcDbLeader", "AcDbEllipse", "AcDbSpline"}
 
 
@@ -306,7 +320,8 @@ def edit_samples(c, *, rebind=None, unit_mm=1.):
                 finally:
                     e.TextString = previous
                 ok = ok and e.TextString == previous
-            elif unit_mm != 1. and kind in {"AcDbRotatedDimension","AcDbAlignedDimension"}:
+            elif (kind in {"AcDb3PointAngularDimension", "AcDbRadialDimension", "AcDbDiametricDimension"}
+                  or unit_mm != 1. and kind in {"AcDbRotatedDimension","AcDbAlignedDimension"}):
                 _verify_scaled_dimension(e,point(0),point(distance),distance,tolerance)
                 ok = True
             else:
@@ -413,8 +428,10 @@ class AutoCAD:
                 c.Activate()
                 c=active(app,work)
             media = layout_to_pdf(c, pdf, sheet) if sheet else None
+            if sheet:
+                c=active(app,work)
             paths.add(dwg)
-            c.SaveAs(str(dwg), 64)  # ac2018_dwg
+            save_as(c,dwg,64,rebind=lambda: active(app,work))
             c = active(app, dwg)
             # Keep a work document open while reopening the persisted DWG.
             open_exact(app, work)
@@ -451,7 +468,7 @@ class AutoCAD:
                     output["replot"] = str(replot)
                     output["replot_sha256"] = digest(replot)
             paths.add(export)
-            c.SaveAs(str(export),65)
+            save_as(c,export,65,rebind=lambda: active(app,dwg))
             active(app,export)
         return output
 
@@ -467,6 +484,6 @@ class AutoCAD:
             paths.add(work)
             c = open_exact(app, work)
             paths.add(export)
-            c.SaveAs(str(export), 65)
+            save_as(c,export,65,rebind=lambda: active(app,work))
             active(app, export)
         return export

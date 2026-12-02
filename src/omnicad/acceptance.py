@@ -29,8 +29,14 @@ def _check_dimensions(doc, tolerance):
                 measurement=entity.get_measurement()
                 if tolerance is None or not isinstance(measurement,(float,int)):
                     manual.append(entity.dxf.handle)
-                elif abs(float(override)-measurement)>tolerance:
-                    bad.append({"handle":entity.dxf.handle,"override":override,"measured":measurement})
+                else:
+                    factor=1. if entity.dimtype in (2,5) else entity.override().get("dimlfac",1)
+                    if factor < 0:
+                        factor=1. if layout.is_modelspace else -factor
+                    display=measurement*factor
+                    if abs(float(override)-display)>tolerance*abs(factor):
+                        bad.append({"handle":entity.dxf.handle,"override":override,"measured":measurement,
+                                    "display_expected":display})
             else:
                 manual.append(entity.dxf.handle)
     return oqa._row("dimension_display", "automated+manual",
@@ -44,6 +50,8 @@ def evaluate(drawing, domain, contract, job=None, pdf=None, publication=None,
         raise ValueError("Select a typed profile and target")
     if not isinstance(contract,dict) or not isinstance(contract.get("roles"),dict):
         raise ValueError("Acceptance contract requires a roles object")
+    if job and "drafting" in job and job["drafting"]["profile"] != domain:
+        raise ValueError("The acceptance domain must match the manifest drafting profile")
     units=contract.get("model_units")
     if type(units) is not int or units<=0:
         raise ValueError("Specify expected DXF INSUNITS code")
@@ -89,7 +97,7 @@ def evaluate(drawing, domain, contract, job=None, pdf=None, publication=None,
     for row in rows:
         name=row["check"]
         if row["state"]=="unverified" and (name.startswith("requirement:") or
-                                           name in {"dimension_display","pdf_visual_layout"}):
+                                           name in {"dimension_display","pdf_visual_layout","drafting:C"}):
             decision=review.get("checks",{}).get(name,{}) if bound else {}
             if decision.get("state") in {"passed","failed"} and str(decision.get("note","")).strip():
                 row.update(state=decision["state"],evidence_level="manual",
@@ -101,7 +109,7 @@ def evaluate(drawing, domain, contract, job=None, pdf=None, publication=None,
         rows.append(oqa._row(name,"manual",state if explicit else "unverified",
                              decision if explicit else "Hash-bound independent review required"))
     # Soft checks never compensate for a failing hard gate.
-    soft={"visual_labels","layout_and_scale","pdf_visual_layout","duplicate_dimensions"}
+    soft={"visual_labels","layout_and_scale","pdf_visual_layout","duplicate_dimensions","drafting:B"}
     hard=[r for r in rows if r["check"] not in soft]
     failures=[r["check"] for r in hard if r["state"]=="failed"]
     pending=[r["check"] for r in hard if r["state"]!="passed" and r["state"]!="failed"]

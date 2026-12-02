@@ -20,6 +20,8 @@ OmniCAD is an open-source CAD automation skill for Codex, combining editable 2D 
 
 **V1.2.0** adds bounded native jobs, hash-verified checkpoints, acceptance profiles for five drawing disciplines, and page-by-page print comparison. See [installation and compatibility](references/install-v12.md).
 
+**V1.3.0rc1 candidate** ships the OmniGB catalog and discipline presets. Plan selected annotation moves in a separate manifest, then check measured geometry, dimension chains, fonts, sheet boundaries, and explicit process links. Official catalog evidence, project defaults, and clause review are tracked separately. See [candidate installation and drafting QA](references/drafting-v13.md).
+
 ## Drawing showcase
 
 <p align="center"><img src="assets/OmniCAD-light(1).gif" alt="OmniCAD automated flange drafting showcase" width="100%"></p>

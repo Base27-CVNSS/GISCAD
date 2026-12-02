@@ -79,7 +79,8 @@ def backend_fingerprint():
     """Invalidate native reuse when code affecting native publication changes."""
     root=Path(__file__).resolve().parent
     names=("backend.py","capabilities.py","native_worker.py","supervisor.py",
-           "dxf.py","records.py","pdfquality.py","manifest.py","primitives.py","units.py","annotations.py")
+           "dxf.py","records.py","pdfquality.py","manifest.py","primitives.py","units.py",
+           "annotations.py","dimensions.py","omnigb.py")
     return _fingerprint({name:digest(root/name) for name in names})
 
 

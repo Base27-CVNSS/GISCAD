@@ -27,7 +27,8 @@ def drawing_checkpoint(job, path):
     """Fingerprint the loaded manifest, builder and libraries used by its proof."""
     import ezdxf
     root=Path(__file__).parent
-    sources=("dxf.py","manifest.py","annotations.py","formal.py","primitives.py","units.py","records.py")
+    sources=("dxf.py","manifest.py","annotations.py","dimensions.py","omnigb.py","formal.py",
+             "primitives.py","units.py","records.py","draft_audit.py","draft_layout.py","omni_gb_standards.json")
     spec=json.dumps(job,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")
     return {"manifest_sha256":sha256(spec).hexdigest(), "drawing":str(path.resolve()),
             "ezdxf_version":ezdxf.__version__, "builder":{name:digest(root/name) for name in sources}}
@@ -37,7 +38,8 @@ def clean(audit):
     flags=("entity_errors","unexpected_ids","untagged_model_entities","layers_bad","sheet_errors",
            "duplicates","possible_text_overlaps","audit_errors","audit_fixes")
     return (audit.get("units_match", audit["units_mm"]) and audit.get("measurement_match", True)
-            and not any(audit[k] for k in flags) and not audit.get("internal_notes"))
+            and not any(audit[k] for k in flags) and not audit.get("internal_notes")
+            and not any(item["severity"] == "A" for item in audit.get("drafting", {}).get("findings", [])))
 
 
 def trace(job,audit,artifacts,reviews=None):

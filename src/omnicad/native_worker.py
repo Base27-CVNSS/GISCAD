@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import sys
+import traceback
 
 from .backend import AutoCAD
 from .records import digest
@@ -47,6 +48,7 @@ def main():
         atomic_json(output, {"ok": True, "result": result})
         return 0
     except Exception as exc:
+        traceback.print_exc()
         atomic_json(output, {"ok": False, "category": classify(exc), "error": str(exc),
                             "type": type(exc).__name__})
         return 1

@@ -217,7 +217,7 @@ class EditProxyTests(TestCase):
                     return {"AcDbLine": "AB"}
                 with patch.object(backend, "connect", return_value=Mock(Documents=Mock(Count=0))), \
                         patch.object(backend, "open_exact", side_effect=[original, original, stale, fresh]), \
-                        patch.object(backend, "active", side_effect=[original]+[fresh]*8), \
+                        patch.object(backend, "active", side_effect=[original,original]+[fresh]*8), \
                         patch.object(backend, "layout_to_pdf", return_value="A1"), \
                         patch.object(backend, "session_identity", return_value=cap.Host("autocad", 2024, "win32")), \
                         patch.object(backend, "plot", side_effect=plot), \

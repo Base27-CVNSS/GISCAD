@@ -28,6 +28,10 @@ def parser():
     q.add_argument("job",type=Path)
     q.add_argument("output",type=Path)
     q.add_argument("--checkpoint",type=Path,help="Save a build proof or reuse its exact recorded DXF")
+    q=s.add_parser("draft-layout",help="Plan reviewed annotation moves, writing a separate manifest and report")
+    q.add_argument("job",type=Path)
+    q.add_argument("output",type=Path)
+    q.add_argument("--report",type=Path,required=True)
     q=s.add_parser("audit",help="Compare a DXF with its manifest and report requirement coverage")
     q.add_argument("job",type=Path)
     q.add_argument("drawing",type=Path)
@@ -296,6 +300,24 @@ def run(a):
             records.write_json(a.report,result)
         return result,2 if findings else 0
     job=load(a.job)
+    if command=="draft-layout":
+        from . import draft_layout
+        if "drafting" not in job:
+            raise ValueError("Declare drafting.profile before planning annotation moves")
+        if (a.output.resolve() == a.report.resolve() or a.output.exists() or a.report.exists()
+                or not a.output.parent.is_dir() or not a.report.parent.is_dir()
+                or any(p.suffix.lower() != ".json" for p in (a.output,a.report))):
+            raise ValueError("Choose distinct, new JSON paths in existing directories")
+        planned, evidence = draft_layout.plan(job,dxf.build(job))
+        evidence["input_sha256"] = records.digest(a.job)
+        audit = dxf.audit(dxf.build(planned),planned)
+        evidence["drafting"] = audit["drafting"]
+        evidence["checks_clear"] = records.clean(audit)
+        records.write_json(a.report,evidence)
+        if evidence["unplaced"] or not evidence["checks_clear"]:
+            return evidence,2
+        records.write_json(a.output,planned)
+        return evidence|{"output":str(a.output)},0
     if command=="build":
         if a.output.suffix.lower()!=".dxf":
             raise ValueError("build writes DXF only")

@@ -7,19 +7,18 @@ import ezdxf
 from ezdxf import bbox
 
 from .manifest import validate
-from . import annotations, primitives
-from . import units
+from . import annotations, dimensions, omnigb, primitives, units
 
 APPID="OMNICAD"
 LAYOUT="OMNICAD_SHEET"
 VIEW_LAYER="_OMNICAD_VIEWPORT"
 FONT_STYLE="OMNICAD_TEXT"
 TYPE_NAMES={"line":"LINE", "circle":"CIRCLE", "arc":"ARC", "polyline":"LWPOLYLINE",
-            "text":"TEXT", "linear_dimension":"DIMENSION"} | annotations.TYPES | primitives.TYPES
+            "text":"TEXT"} | dict.fromkeys(omnigb.DIMENSIONS, "DIMENSION") | annotations.TYPES | primitives.TYPES
 
 # Physical lengths in mm at paper scale, independent of the model unit.
-DIMENSION_LENGTHS = {"dimtxt":2.5,"dimasz":1.8}
-NON_MM_DIMENSION_LENGTHS = {"dimexo":.625,"dimexe":1.25,"dimgap":.625}
+DIMENSION_LENGTHS = dimensions.BASE_LENGTHS
+NON_MM_DIMENSION_LENGTHS = dimensions.EXTRA_LENGTHS
 
 
 def plotsize(sheet):
@@ -79,24 +78,7 @@ def build(job):
                 entity.dxf.oblique = spec.get("oblique",0)
                 entity.set_placement(spec["insert"], align=primitives.ALIGN[spec.get("align","LEFT")])
         else:
-            sheet=job.get("sheet",{})
-            scale=units.viewport_scale(job)
-            lengths=DIMENSION_LENGTHS
-            if job["units"]!="mm":
-                lengths=lengths|NON_MM_DIMENSION_LENGTHS
-            override={key:value*scale for key,value in lengths.items()}
-            override.update(dimtxsty=FONT_STYLE,dimdec=2,dimdsep=46,dimzin=8)
-            if job["version"] == 2:
-                override["dimlfac"] = units.dimension_factor(job)
-                override["dimdec"] = 4
-            if sheet.get("architectural_ticks",False):
-                override["dimblk"]="ARCHTICK"
-            if "display" in spec:
-                override["dimpost"] = spec["display"]
-            dim=m.add_linear_dim(base=spec["base"],p1=spec["start"],p2=spec["end"],
-                                 angle=spec.get("angle",0),override=override,dxfattribs=a)
-            dim.render()
-            entity=dim.dimension
+            entity=dimensions.draw(m,spec,a,job,FONT_STYLE)
         entity.set_xdata(APPID,[(1000,spec["id"])])
     if sheet:=job.get("sheet"):
         layout=d.layouts.new(LAYOUT)
@@ -137,7 +119,7 @@ def indexed(space):
     return ids
 
 
-def compare(spec, entity, tol, *, dimfactor=1., unit_mm=1., paper_scale=1.):
+def compare(spec, entity, tol, *, dimfactor=1., unit_mm=1., paper_scale=1., job=None):
     def close(actual, expected):
         if isinstance(expected,(list,tuple)):
             values = tuple(actual)
@@ -159,6 +141,13 @@ def compare(spec, entity, tol, *, dimfactor=1., unit_mm=1., paper_scale=1.):
     if kind in primitives.TYPES:
         return primitives.compare(spec, entity, close, unit_mm=unit_mm, text_style=FONT_STYLE,
                                   paper_scale=paper_scale)
+    if kind in dimensions.NEW or (kind == "linear_dimension" and job and "drafting" in job):
+        bad=dimensions.geometry_errors(spec,entity,tol)
+        if job:
+            bad.extend(dimensions.style_errors(spec,entity,job))
+        if (entity.override().get("dimpost") or "") != spec.get("display",""):
+            bad.append("dimension prefix or fit")
+        return bad
     attrs={"line":[("start","start"),("end","end")],
            "linear_dimension":[("defpoint2","start"),("defpoint3","end")],
            "circle":[("center","center"),("radius","radius")],
@@ -284,7 +273,7 @@ def audit(doc,job):
     for spec in job["entities"]:
         key=spec["id"]
         bad=compare(spec,ids[key],tol,dimfactor=units.dimension_factor(job),
-                    unit_mm=units.MM[job["units"]],paper_scale=units.viewport_scale(job)) if key in ids else ["missing"]
+                    unit_mm=units.MM[job["units"]],paper_scale=units.viewport_scale(job),job=job) if key in ids else ["missing"]
         if bad:
             issues[key]=bad
     layer_errors=[]
@@ -301,8 +290,12 @@ def audit(doc,job):
                   "measurement":doc.header.get("$MEASUREMENT")}
     if job["version"] == 2:
         unit_check.update(units_match=doc.units==units.INSUNITS[job["units"]], model_units=job["units"])
-    return {**unit_check,"entity_errors":issues,"unexpected_ids":sorted(set(ids)-expected),
+    result = {**unit_check,"entity_errors":issues,"unexpected_ids":sorted(set(ids)-expected),
             "untagged_model_entities":len(m)-len(ids),"layers_bad":layer_errors,"sheet_errors":check_sheet(doc,job),
             "duplicates":duplicates(ids), "possible_text_overlaps":text_collisions(ids,tol),
             "audit_errors":len(check.errors),"audit_fixes":len(check.fixes),"internal_notes":internal_notes(doc),
             "entity_types":dict(Counter(e.dxftype() for e in m))}
+    if "drafting" in job:
+        from .draft_audit import inspect
+        result["drafting"] = inspect(doc,job,ids)
+    return result

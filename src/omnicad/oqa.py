@@ -219,6 +219,8 @@ def _pdf_checks(pdf, job, expected_text, full):
 def inspect(drawing, mode="light", domain="general", job=None, contract=None, pdf=None,
             publication=None, expected_text=(), resource_metrics=None):
     t=perf_counter()
+    if domain == "general" and job and "drafting" in job:
+        domain = job["drafting"]["profile"]
     doc=ezdxf.readfile(drawing)
     model=doc.modelspace()
     # ezdxf audit can repair the in-memory document. Run it exactly once so
@@ -242,6 +244,12 @@ def inspect(drawing, mode="light", domain="general", job=None, contract=None, pd
     depth=choose_depth(mode,len(model),domain,job,contract,pdf,publication)
     if result is not None:
         rows.append(_row("manifest_geometry","automated","passed" if records.clean(result) else "failed",result))
+        if drafting := result.get("drafting"):
+            for severity, state, level in (("A","failed","automated"),("B","warning","automated"),
+                                           ("C","unverified","manual")):
+                findings = [item for item in drafting["findings"] if item["severity"] == severity]
+                rows.append(_row("drafting:"+severity,level,state if findings else "passed",
+                                 {"profile":drafting["profile"],"sources":drafting["sources"],"findings":findings}))
         scope=records.trace(job,result,{"dxf":records.digest(drawing)})
         rows.extend(_row("requirement:"+r["id"],"manual","unverified",r["statement"])
                     for r in scope["requirements"] if r["scope"] in {"required","undecided"} and

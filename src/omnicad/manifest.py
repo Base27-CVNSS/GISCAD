@@ -35,7 +35,7 @@ def nonempty(value, at):
 
 def validate(data):
     from .annotations import TYPES, validate as validate_annotation
-    from . import primitives
+    from . import dimensions, omnigb, primitives
 
     from .units import MM, model_tolerance
     version = data.get("version")
@@ -76,7 +76,7 @@ def validate(data):
     entities = {}
     kinds = KINDS | TYPES.keys()
     if version == 2:
-        kinds |= primitives.TYPES.keys()
+        kinds |= primitives.TYPES.keys() | dimensions.NEW
     for entity in data["entities"]:
         key = nonempty(entity["id"], "entity id")
         if len(key.encode("utf8")) > 200:
@@ -88,6 +88,8 @@ def validate(data):
         kind = entity["type"]
         if kind in TYPES:
             validate_annotation(entity, tolerance)
+        elif kind in dimensions.NEW:
+            dimensions.validate(entity, tolerance)
         elif kind in primitives.TYPES:
             primitives.validate(entity, tolerance)
         elif kind in {"line", "linear_dimension"}:
@@ -154,6 +156,8 @@ def validate(data):
             raise InvalidJob("Sheet usable area is too small")
         point(sheet["view_center"],"sheet.view_center")
         number(sheet["scale_denominator"],"sheet.scale_denominator",0)
+    if "drafting" in data:
+        omnigb.declaration(data, entities)
     return data
 
 

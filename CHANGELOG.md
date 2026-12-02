@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0rc1
+
+- Added a bundled OmniGB catalog and opt-in drafting profiles for mechanical, architectural, civil, food-process and workshop drawings. Reports distinguish catalog evidence, editable project presets, and clause review.
+- Added a reversible `draft-layout` workflow for selected linear or aligned dimensions and leaders. It measures rendered text using an available font, checks drawing obstacles and viewport bounds, and writes a separate manifest and edit report.
+- Added editable aligned, three-point angular, radius and diameter dimensions to manifest v2. Drafting QA validates witness coordinates, native measurements, display units, ordered dimension chains, title blocks, and declared flow connections.
+- Added A-grade errors, B-grade layout warnings and C-grade review items to OQA. New native dimension types are selected, moved and restored during AutoCAD verification. Existing safety circuit and transaction handling remain in use.
+- Added protected fixtures and an isolated installation procedure for candidate review. The candidate does not replace existing releases.
+
 ## 1.2.1rc4
 
 - Clarify the supported drafting scope and limitations in both READMEs, with illustrative L1–L5 task levels. Add lightweight scope assessment to the agent skill while preserving required evidence gates and distinguishing defects from feature requests.
