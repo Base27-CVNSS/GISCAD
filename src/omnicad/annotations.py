@@ -1,5 +1,6 @@
 """Native annotations shared by explicit manifests and mechanical recipes."""
 import math
+from ezdxf.tools import pattern
 
 from .manifest import InvalidJob, number, nonempty, point
 
@@ -62,7 +63,7 @@ def validate(spec, tol):
         number(spec.get("spacing_scale", 0.8), name, 0)
 
 
-def draw(space, spec, attrs, paper_scale):
+def draw(space, spec, attrs, paper_scale, *, unit_mm=1.):
     kind = spec["type"]
     if kind == "triangle":
         return space.add_solid(spec["points"], dxfattribs=attrs)
@@ -73,7 +74,8 @@ def draw(space, spec, attrs, paper_scale):
         return space.new_entity("TOLERANCE", attrs | {"insert": spec["insert"],
                                 "content": runout_content(spec), "dimstyle": style})
     e = space.add_hatch(dxfattribs=attrs)
-    e.set_pattern_fill("ANSI31", color=256, scale=spec.get("spacing_scale", 0.8))
+    e.set_pattern_fill("ANSI31", color=256, scale=spec.get("spacing_scale", 0.8)/unit_mm,
+                       definition=pattern.load()["ANSI31"])
     boundary = e.paths.add_edge_path()
     for edge in spec["edges"]:
         if edge["type"] == "line":
@@ -83,7 +85,7 @@ def draw(space, spec, attrs, paper_scale):
     return e
 
 
-def compare(spec, entity, close):
+def compare(spec, entity, close, *, unit_mm=1.):
     kind = spec["type"]
     if kind == "runout":
         if not close(entity.dxf.insert, spec["insert"]) or entity.dxf.content != runout_content(spec):
@@ -94,7 +96,7 @@ def compare(spec, entity, close):
     else:
         if entity.dxf.pattern_name != "ANSI31" or entity.dxf.solid_fill or len(entity.paths.paths) != 1:
             return ["hatch pattern or loops"]
-        if not close(entity.dxf.pattern_scale, spec.get("spacing_scale", .8)):
+        if not math.isclose(entity.dxf.pattern_scale, spec.get("spacing_scale", .8)/unit_mm, rel_tol=1e-9):
             return ["hatch pattern scale"]
         edges = getattr(entity.paths.paths[0], "edges", [])
         if len(edges) != len(spec["edges"]):

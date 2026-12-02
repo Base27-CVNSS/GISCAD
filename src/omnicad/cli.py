@@ -1,6 +1,7 @@
 """Command line interface; all operations are local and explicit."""
 from argparse import ArgumentParser
 import json
+import math
 from pathlib import Path
 import shutil
 import subprocess
@@ -230,22 +231,28 @@ def run(a):
         generated=reference_pdf.extract(a.generated,a.generated_page-1)
         result={"inputs_sha256":hashes,"method":a.method,"drawing_accepted":False,
                 "reference":reference["classification"],"generated":generated["classification"],
-                "unsupported":{"reference":reference["unsupported"],"generated":generated["unsupported"]}}
+                "review_required":True,
+                "unsupported":{"reference":reference["unsupported"],"generated":generated["unsupported"]},
+                "page_boxes":{label:{key:item[key] for key in ("page_size_pt","media_box_pt","crop_box_pt","rotation","user_unit")}
+                              for label,item in (("reference",reference),("generated",generated))},
+                "page_size_delta_pt":[b-a for a,b in zip(reference["page_size_pt"],generated["page_size_pt"])]}
         if reference["paths"] and generated["paths"]:
             controls=json_input(a.controls)
             tolerance=controls["tolerance_pt"]
             mapping,residual=reference_pdf.register(controls["reference"],controls["generated"],tolerance,a.method)
             result.update(reference_pdf.differences(reference,generated,mapping,tolerance),
-                          control_max_residual_pt=residual,transform=mapping)
+                          control_max_residual_pt=residual,transform=mapping,
+                          axis_scales=[math.hypot(*mapping[:2]),math.hypot(*mapping[2:4])])
         if hashes!={key:records.digest(path) for key,path in
                     (("reference",a.reference),("generated",a.generated),("controls",a.controls))}:
             raise ValueError("PDF comparison inputs changed while reading")
         a.new_directory.mkdir()
         if "transform" in result:
-            reference_pdf.overlay_png(reference["paths"],generated["paths"],mapping,a.new_directory/"overlay.png")
+            reference_pdf.overlay_png(reference["paths"],generated["paths"],mapping,a.new_directory/"overlay.png",
+                                      comparison=result)
             if a.crop:
                 reference_pdf.overlay_png(reference["paths"],generated["paths"],mapping,
-                                          a.new_directory/"detail.png",a.crop)
+                                          a.new_directory/"detail.png",a.crop,comparison=result)
         else:
             result["next_step"]="Use raster preview for review. No vector comparison is available for these pages."
             if shutil.which("pdftoppm"):

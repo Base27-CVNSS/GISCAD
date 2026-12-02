@@ -103,7 +103,7 @@ The quantities illustrate task scale; **they are not benchmarked capacity limits
 
 Use a dedicated Python 3.10+ environment. Install the base package for DXF, add `intake` for PDF checks, and add `autocad` when using a licensed full Windows AutoCAD for native DWG and plotting. Run `python -m omnicad doctor --workspace .` before the first native job. See the [installation and diagnostics guide](references/install-v12.md).
 
-The RC3 candidate adds hash-checked DXF resume, manifest v2 units and editable entities, and review-only vector PDF comparison. See the [RC3 usage and evidence boundaries](references/rc3-workflows.md).
+RC4 checks both DXF unit headers and adds native DXF multileaders, nested hatches, elliptical arcs, and explicit B-splines. PDF review handles page boxes, rotation, UserUnit and nested form geometry, with explicit clipping limitations. DWG editing and cross-version compatibility require native verification. See the [candidate workflow guide](references/rc3-workflows.md).
 
 **Using Codex? Start here.**
 

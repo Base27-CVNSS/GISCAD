@@ -1,12 +1,16 @@
 # Changelog
 
-## Unreleased
+## 1.2.1rc4
 
 - Clarify the supported drafting scope and limitations in both READMEs, with illustrative L1–L5 task levels. Add lightweight scope assessment to the agent skill while preserving required evidence gates and distinguishing defects from feature requests.
 
 - For an overwritten version-specific AutoCAD registration, allow a verified running instance to be attached through the ROT without launching another version. A missing or wrong instance leaves the DXF available for manual handoff.
 - Continue searching the document collection past a transiently busy tab. Bind the plot engine after activating the exact drawing.
 - Match inch-labelled full-bleed media by physical size, preserve islands in multi-boundary DXF hatches, and include implicitly closed PDF fill edges in vector comparisons.
+- Write and audit DXF measurement standards for metric and imperial drawings, with physically consistent hatch spacing.
+- Add candidate native DXF MLEADER, solid and nested hatch, elliptical arcs and explicit B-splines. DWG editability requires host verification.
+- Normalize PDF CropBox, page rotation and UserUnit coordinates, traverse nested Form geometry, and explicitly flag unresolved clipping and visibility. Include page metrics and text-position markers in review outputs.
+- Validate the type and contents of native artifacts before making a success checkpoint.
 
 ## 1.2.1rc3
 

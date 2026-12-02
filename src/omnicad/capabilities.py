@@ -78,10 +78,25 @@ RELEASE_PROGIDS = {year: f"{AUTOCAD_PROGID}.{version}" for year, version in (
 )}
 
 
-def _com_registration(progid, read=None, path_exists=None):
+def executable_release(executable):
+    """Read Windows product metadata without launching the executable."""
+    try:
+        import win32api
+        from pywintypes import error as win32_error
+    except ImportError:
+        return None
+    try:
+        value=win32api.GetFileVersionInfo(executable,"\\")["ProductVersionMS"]
+    except (win32_error,OSError,ValueError,KeyError):
+        return None
+    return acadver_year(f"{value>>16}.{value&0xffff}")
+
+
+def _com_registration(progid, read=None, path_exists=None, release=None):
     """Read the effective HKCR view used by this interpreter; never call COM."""
     if read is None and platform_name() != "win32":
         return ComRegistration(status="unsupported_platform", progid=progid)
+    release=release or executable_release
     read = read or _registry_default
     path_exists = path_exists or (lambda exe: Path(exe).is_file())
     curver = read(progid + r"\CurVer")
@@ -92,19 +107,15 @@ def _com_registration(progid, read=None, path_exists=None):
         return ComRegistration(curver=curver, clsid=clsid, progid=progid)
     server = read("CLSID\\" + clsid + r"\LocalServer32")
     exe = _server_executable(server)
-    year = _executable_year(exe)
-    if not year and exe:
-        known = {h.year for h in installed_windows() if h.product == "autocad" and h.year
-                 and ntpath.normcase(h.executable) == ntpath.normcase(exe)}
-        year = next(iter(known)) if len(known) == 1 else None
-    verified = (ntpath.isabs(exe) and ntpath.basename(exe).casefold() == "acad.exe"
-                and path_exists(exe) and year is not None)
+    valid_executable=ntpath.isabs(exe) and ntpath.basename(exe).casefold()=="acad.exe" and path_exists(exe)
+    year=release(exe) if valid_executable else None
+    verified=year is not None
     return ComRegistration(curver, clsid, server, exe, year if verified else None,
                            "identified" if verified else "incomplete", progid)
 
 
-def com_registration(*, read=None, path_exists=None):
-    return _com_registration(AUTOCAD_PROGID, read, path_exists)
+def com_registration(*, read=None, path_exists=None, release=None):
+    return _com_registration(AUTOCAD_PROGID, read, path_exists, release)
 
 
 def version_registration(year):
@@ -284,7 +295,7 @@ def session_identity(application):
     product = next(iter(known)) if len(known) == 1 else "unknown"
     reported_year = acadver_year(version)
     path_year = _executable_year(exe)
-    year = None if reported_year and path_year and reported_year != path_year else reported_year or path_year
+    year = None if path_year and reported_year != path_year else reported_year
     return Host(product, year, platform_name(), version, exe, "live_com_identity")
 
 def probe_session_file(path):

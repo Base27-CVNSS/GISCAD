@@ -8,6 +8,23 @@ from .records import digest
 from .supervisor import atomic_json, backend_fingerprint, classify
 
 
+def validate_output(result):
+    """Reject mislabeled or structurally unreadable output before checkpointing."""
+    import ezdxf
+    readback=ezdxf.readfile(result["readback"])
+    if "dwg" in result:
+        with Path(result["dwg"]).open("rb") as stream:
+            version=stream.read(6)
+        if len(version)!=6 or not version.startswith(b"AC10") or not version[4:].isdigit():
+            raise ValueError("Native output has an invalid DWG file header")
+        if len(readback.modelspace())!=result["model_entities"]:
+            raise ValueError("Native DXF readback entity count differs from reopened DWG")
+    if result.get("pdf"):
+        from .pdfquality import strict_reader
+        if not len(strict_reader(Path(result["pdf"]).read_bytes()).pages):
+            raise ValueError("Native PDF has no pages")
+
+
 def main():
     request = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     output = Path(sys.argv[2])
@@ -26,6 +43,7 @@ def main():
             result = {"readback": str(adapter.readback(source, destination))}
         else:
             raise ValueError("Unknown native operation")
+        validate_output(result)
         atomic_json(output, {"ok": True, "result": result})
         return 0
     except Exception as exc:

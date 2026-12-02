@@ -27,7 +27,8 @@ def registered(year, quoted=True):
         r"AutoCAD.Application\CLSID": CLS,
         rf"CLSID\{CLS}\LocalServer32": cmd,
     }
-    return cap.com_registration(read=lambda key: registry.get(key, ""), path_exists=lambda exe: exe == path)
+    return cap.com_registration(read=lambda key: registry.get(key, ""), path_exists=lambda exe: exe == path,
+                                release=lambda _:year)
 
 
 class ComVersionTests(TestCase):
@@ -50,7 +51,8 @@ class ComVersionTests(TestCase):
         client = Mock()
         client.GetActiveObject.side_effect = ComError(-2147221021)
         with patch.object(cap, "com_registration", return_value=registered(2023)), \
-                patch.object(backend, "ready_identity", return_value=cap.Host("autocad", 2023, "win32")):
+                patch.object(backend, "ready_identity", return_value=cap.Host(
+                    "autocad", 2023, "win32", executable=registered(2023).executable)):
             self.assertIs(backend._connect(client, 2023), client.Dispatch.return_value)
             client.Dispatch.assert_called_once_with("AutoCAD.Application")
             client.GetActiveObject.side_effect = None

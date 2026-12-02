@@ -71,10 +71,11 @@ Issue #7 记录了单一用户在 Windows、Python 3.14.2 上运行 V1.2.0 的�
 4. 若日志提示忙碌、代理异常、断路器或中断标记，先保留 DWG、PDF、DXF、worker 日志和检查点。只在确认 CAD 已恢复、没有残留写操作后，才由用户明确执行 `native-reset --confirm-host-reviewed`。收到失败的尚未验收的产物需保留原状态。
 5. 设计团队可通过候选包在新 venv 验证后再切换 Skill。RC1 与稳定版可通过恢复原 Skill 路径及解释器回滚。不同 Python、Agent 和 CAD 版本以各自测试记录为准。
 
-## RC3 diagnosis and rollback
+## RC4 diagnosis and rollback
 
-- Keep an independent virtual environment and one active Skill directory per Agent. With an installed wheel, use `python -m pip install "omnicad_skill-1.2.1rc3-py3-none-any.whl[intake,autocad]"` on Windows when native CAD is needed. Other OSes can use the base package or `[intake]`. Run the same interpreter in the Agent's allowed project directory.
+- Keep an independent virtual environment and one active Skill directory per Agent. Install the RC4 candidate wheel with `python -m pip install "omnicad_skill-1.2.1rc4-py3-none-any.whl[intake,autocad]"` on Windows when native CAD is needed. Other platforms can use the base package or `[intake]`. Run the same interpreter in the Agent's permitted workspace.
 - `python -m omnicad doctor --workspace . --year 2023` prints a shareable summary. Add `--probe-running` only to read a discoverable COM instance in your current Windows session. The default leaves COM untouched. The probe reports ROT visibility rather than every running process.
 - An explicit year prefers a versioned ProgID after matching its executable to the installed inventory. The live version and executable must match. If no route or live identity can be verified, preserve the input DXF and open a copy in the intended AutoCAD. The base ProgID remains available under the existing conservative registration checks.
 - If the destination is in use or denied, close the specific drawing or reader holding the file, then use an existing writable parent and a new output name. Quote paths containing spaces or Chinese text. Never discard an unreviewed native state marker after a timeout.
-- To roll back, switch the active Skill directory and interpreter to RC2. In the isolated candidate environment, `python -m pip uninstall omnicad-skill` removes the CLI distribution without touching drawings or Agent configuration. Reinstall the preserved RC2 wheel if maintaining that environment. Use the [RC3 evidence boundaries](rc3-workflows.md) before asserting compatibility.
+- To roll back, switch to the preserved RC3 Skill directory and interpreter. In the isolated candidate environment, `python -m pip uninstall omnicad-skill` removes the CLI distribution without touching drawings or Agent configuration. Reinstall the verified RC3 wheel if reusing that interpreter.
+- Codex、Claude Code、DSH 和其他 Harness 各自决定 Skill 发现路径。将包含 `SKILL.md` 及相对引用的完整目录按平台说明注册，并使用独立环境中的 `python -m omnicad doctor --workspace .` 验证。第三方 Agent 的实际注册、权限和本机 COM 联调仍待验证。

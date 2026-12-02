@@ -111,6 +111,10 @@ OmniCAD 是我为 Codex 开发的开源 AI CAD 自动绘图 Skill，结合可编
 
 例如可先让 Agent 根据已确认的轴径、段长与公差编译阶梯轴，再输出 DXF、逐项验收并准备 DWG/PDF。参考图或旧版文件应与真实修改目标分开指定。
 
+## RC4 候选功能
+
+Manifest V2 支持五种模型单位，审计分别检查 `INSUNITS` 和 `MEASUREMENT`。新增多分支原生 DXF MULTILEADER、嵌套填充、椭圆弧和显式 B 样条。PDF 对比增加了页框、旋转、UserUnit 和 Form 几何处理，复杂裁剪仍需人工复核。跨版本 AutoCAD 和新增图元的 DWG 编辑以实机报告为准。 [候选使用说明](references/rc3-workflows.md)
+
 ## 安装与快速开始
 
 先在独立 Python 3.10+ 环境安装。仅做 DXF 时可用基础包，PDF 核验加 `intake`，原生 DWG / PDF 另需 Windows 完整版 AutoCAD 与 `autocad`。安装后运行 `python -m omnicad doctor --workspace .`，检查解释器、依赖、输出目录、COM 注册与中断标记。见[排查步骤](references/install-v12.md#diagnostics--诊断)。

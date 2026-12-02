@@ -1,4 +1,4 @@
-# RC3 candidate workflows and evidence boundaries
+# RC4 candidate workflows and evidence boundaries
 
 ## Execution and recovery
 
@@ -11,14 +11,16 @@ No package command invokes an LLM. Pass compact facts and the unresolved checks 
 ## Manifest v2 and native entities
 
 - V1 remains millimetres. In V2, `units` sets the model space and `display_units` optionally overrides dimension display. Supported values are `mm`, `cm`, `m`, `in` and `ft`. All geometry, expected dimension measurements, and sheet view center use model units. Paper area and `tolerance_mm` remain millimetres. Viewport scale reflects the physical paper-to-model conversion.
-- V2 `ellipse` takes `center`, `major_axis` (vector) and `ratio`. `spline` uses cubic fit `points`. `leader` takes `points` and draws a native arrow leader. `pattern_hatch` supports ANSI31 through ANSI38, optional positive `scale`, and `rings` ordered exterior first, then nonoverlapping interior islands. The original sectional hatch continues to support line/arc edges.
-- V2 TEXT accepts `rotation`, `oblique` and `align` (`LEFT`, `CENTER`, `RIGHT`, `MIDDLE_CENTER`). True native MLEADER remains an isolated probe. Check unsupported solid or specialized annotation types separately. DXF readback tests do not guarantee that different AutoCAD builds preserve each entity's native storage or styling.
+- Both `INSUNITS` and `MEASUREMENT` are checked. RC3 imperial DXFs generated with metric `MEASUREMENT` need rebuilding or reviewed migration before RC4 accepts them. Original paper-space geometry and `size_mm` remain in mm. Full-bleed driver names may express their sizes in inches.
+- V2 `ellipse` takes `center`, `major_axis` (vector), `ratio` and optional `start_param`/`end_param` in radians. `spline` accepts legacy cubic fit `points` or explicit non-rational `control_points` with `degree`, `knots`, and `closed`. `leader` uses `points` and a native arrow.
+- `pattern_hatch` accepts ezdxf's built-in pattern names, optional positive `scale` with consistent physical spacing, `angle` in degrees, and exterior-first non-intersecting `rings`. Nested loops alternate fill. `SOLID` omits `angle` and `scale`. The original sectional hatch retains line/arc edges.
+- V2 TEXT accepts `rotation`, `oblique` and `align` (`LEFT`, `CENTER`, `RIGHT`, `MIDDLE_CENTER`). `mleader` generates one real DXF MULTILEADER with left/right branches, multi-line MTEXT (use `\P`), the job font, a closed arrow and alignment. It takes `insert`, `text`, `height`, `arrow_size`, optional `align` (left/center/right), and `leaders` (each with `side` and `points`). The new DXF entities require separate AutoCAD DWG verification.
 
 ## Vector PDF comparison
 
 Use `python -m omnicad pdf-compare reference.pdf generated.pdf controls.json review-output` with `[intake]`. In the JSON control file, set `reference`, `generated` and `tolerance_pt`. Use at least three independent point pairs in page coordinates, including a noncollinear verification point. `--method affine` requires a fourth independent point. Give `--crop LEFT BOTTOM RIGHT TOP` for a local overlay in generated-page coordinates.
 
-The comparison produces missing and extra vector/text coordinates, maximum matched shift, control residual and a two-color PNG. A raster-only page can be previewed with Poppler. Image interpretation and engineering dimensions still require review. The parser preserves cubic paths as curves, including when a PDF represents a circle by Bézier segments. Rotation, custom page units, clipped graphics, form XObjects, point-origin text ambiguities, and optional-content groups require separate interpretation. The command returns a review hold (2). It cannot certify a rebuilt drawing.
+Coordinates are physical points from the lower-left of the rotated CropBox, after applying UserUnit. The comparison reports page boxes, dimensions, anchor residual and scales, missing and extra vector or text coordinates, and matched offsets. The PNG uses source red, generated blue, green match markers, amber offset markers and small squares for text anchors. Reported unsupported content remains a separate review item and may still be visible in the raster preview. The parser follows nested Form transforms and reports unverified clipping, visibility, and text origin ambiguities. A raster-only page can be previewed with Poppler. The command returns a review hold (2).
 
 ## Explicit AutoCAD version binding
 

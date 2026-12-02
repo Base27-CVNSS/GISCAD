@@ -1,9 +1,10 @@
-"""Review-only PDF comparison in unrotated page coordinates."""
+"""Review-only PDF comparison in visible page coordinates, measured in points."""
 from collections import defaultdict, deque
 from itertools import product
 from math import floor, hypot, isfinite
 
 from pypdf import PdfReader
+from pypdf.generic import ContentStream
 
 
 def compose(a, b):
@@ -18,6 +19,47 @@ def transform(m, p):
     return (m[0]*x+m[2]*y+m[4], m[1]*x+m[3]*y+m[5])
 
 
+def page_coordinates(page):
+    unit=float(page.user_unit)
+    x0,y0,x1,y1=map(float,page.cropbox)
+    rotation=page.rotation % 360
+    if not all(isfinite(n) for n in (unit,x0,y0,x1,y1)) or unit<=0 or x1<=x0 or y1<=y0:
+        raise ValueError("Invalid PDF page units or CropBox")
+    axes={0:(1,0,0,1,-x0,-y0),90:(0,-1,1,0,-y0,x1),
+          180:(-1,0,0,-1,x1,y1),270:(0,1,-1,0,y1,-x0)}
+    if rotation not in axes:
+        raise ValueError("PDF page rotation must be a multiple of 90 degrees")
+    return tuple(a*unit for a in axes[rotation])
+
+
+def graphics(contents, resources, pdf, unsupported, ancestors=()):
+    if contents is None:
+        return
+    for args, op in contents.operations:
+        if op != b"Do":
+            yield args,op
+            continue
+        table=resources.get("/XObject")
+        ref=table.get_object().get(args[0]) if table else None
+        obj=ref.get_object() if ref is not None else None
+        if obj is not None and obj.get("/Subtype")=="/Image":
+            yield (),b"INLINE IMAGE"
+        elif obj is not None and obj.get("/Subtype")=="/Form" and len(ancestors)<12 and id(obj) not in ancestors:
+            unsupported.add("form_bbox_clip")
+            if obj.get("/OC") or obj.get("/Group"):
+                unsupported.add("form_visibility_or_transparency")
+            nested=obj.get("/Resources")
+            yield (),b"form_begin"
+            yield (),b"q"
+            yield obj.get("/Matrix",(1,0,0,1,0,0)),b"cm"
+            yield from graphics(ContentStream(obj,pdf),nested.get_object() if nested else resources,
+                                pdf,unsupported,(*ancestors,id(obj)))
+            yield (),b"Q"
+            yield (),b"form_end"
+        else:
+            unsupported.add("unparsed_xobject")
+
+
 def extract(path, page_number=0):
     document = PdfReader(path, strict=True)
     if document.is_encrypted:
@@ -25,11 +67,11 @@ def extract(path, page_number=0):
     if not 0 <= page_number < len(document.pages):
         raise ValueError("PDF page number exceeds the document")
     page = document.pages[page_number]
-    if page.rotation or page.user_unit != 1:
-        raise ValueError("Prototype expects unrotated PDF in standard user units")
-    matrix = (1, 0, 0, 1, 0, 0)
+    page_matrix=page_coordinates(page)
+    matrix=page_matrix
     stack, painted, pending, text = [], [], [], []
     open_subpaths = []
+    path_stack = []
     skipped = set()
     image = False
     first = current = None
@@ -49,8 +91,19 @@ def extract(path, page_number=0):
             open_subpaths.append(("line", (current, first)))
 
     contents = page.get_contents()
-    for args, op in contents.operations if contents is not None else ():
-        if op == b"q":
+    resources=page.get("/Resources")
+    for index,(args,op) in enumerate(graphics(contents,resources.get_object() if resources else {},document,skipped)):
+        if index>=500_000:
+            raise ValueError("PDF graphics exceed comparison operation limit")
+        if op == b"form_begin":
+            path_stack.append((first,current,pending,open_subpaths,len(stack)))
+            first=current=None
+            pending,open_subpaths=[],[]
+        elif op == b"form_end":
+            first,current,pending,open_subpaths,depth=path_stack.pop()
+            if len(stack)!=depth:
+                raise ValueError("Invalid PDF Form graphics state")
+        elif op == b"q":
             stack.append(matrix)
         elif op == b"Q":
             if not stack:
@@ -94,30 +147,33 @@ def extract(path, page_number=0):
             pending.clear()
             open_subpaths.clear()
             first = current = None
-        elif op == b"Do":
-            xobjects = page.get("/Resources", {}).get_object() if page.get("/Resources") else {}
-            table = xobjects.get("/XObject")
-            object_ = table.get_object().get(args[0]) if table else None
-            if object_ is not None and object_.get_object().get("/Subtype") == "/Image":
-                image = True
-                skipped.add("raster_image")
-            else:
-                skipped.add("unparsed_xobject")
-        elif op in (b"W",b"W*",b"sh",b"INLINE IMAGE",b"BDC"):
+        elif op in (b"W",b"W*",b"sh",b"INLINE IMAGE",b"BDC",b"gs",b"scn",b"SCN",b"Tr"):
             image |= op == b"INLINE IMAGE"
             skipped.add(op.decode("ascii"))
+        elif op not in {b"w",b"J",b"j",b"M",b"d",b"ri",b"i",b"CS",b"cs",b"SC",b"sc",b"G",b"g",
+                       b"RG",b"rg",b"K",b"k",b"BT",b"ET",b"Tc",b"Tw",b"Tz",b"TL",b"Tf",b"Ts",
+                       b"Td",b"TD",b"Tm",b"T*",b"Tj",b"TJ",b"'",b'"',b"BMC",b"EMC",b"MP",b"DP"}:
+            skipped.add("operator:"+op.decode("ascii",errors="replace"))
     if stack:
         raise ValueError("Unbalanced PDF graphics state")
 
     def visitor(value, cm, tm, _font, _size):
         if value.strip():
-            text.append((value.strip(), transform(compose(cm, tm), (0, 0))))
+            text.append((value.strip(),transform(compose(page_matrix,compose(cm,tm)),(0,0))))
 
-    page.extract_text(visitor_text=visitor)
+    if "unparsed_xobject" not in skipped:
+        page.extract_text(visitor_text=visitor)
+    else:
+        skipped.add("text_in_unresolved_page")
     category = ("mixed" if painted or text else "scanned") if image else (
         "unknown" if "unparsed_xobject" in skipped or not (painted or text) else "vector")
-    return {"paths": painted, "text": text, "unsupported": sorted(skipped),
-            "classification": category, "coordinate_unit": "pdf_point"}
+    media,crop=(tuple(float(v)*float(page.user_unit) for v in box) for box in (page.mediabox,page.cropbox))
+    size=(crop[2]-crop[0],crop[3]-crop[1])
+    if page.rotation%180:
+        size=size[::-1]
+    return {"paths":painted,"text":text,"unsupported":sorted(skipped),"page_size_pt":size,
+            "media_box_pt":media,"crop_box_pt":crop,"rotation":page.rotation,"user_unit":float(page.user_unit),
+            "classification":category,"coordinate_unit":"pdf_point"}
 
 
 def register(source, target, tolerance, method="similarity"):
@@ -163,8 +219,9 @@ def differences(reference, generated, mapping, tolerance):
             return tuple(floor(value/tolerance) for value in point)
         cells = defaultdict(deque)
         for index,(kind,coords) in enumerate(right):
-            cells[(kind,*cell(coords[0]))].append(index)
-        missing, offsets, used = [], [], set()
+            for anchor in {cell(coords[0]),cell(coords[-1])}:
+                cells[(kind,*anchor)].append(index)
+        missing, offsets, used, matched_pairs = [], [], set(), []
         for kind,coords in left:
             x,y = cell(coords[0])
             found = None
@@ -174,16 +231,19 @@ def differences(reference, generated, mapping, tolerance):
                     if index in used:
                         continue
                     compare = right[index][1]
-                    shift = max(hypot(a[0]-b[0],a[1]-b[1]) for a,b in zip(coords,compare))
-                    if shift <= tolerance and (found is None or (shift,index)<found):
-                        found = (shift,index)
+                    for aligned in (compare,compare[::-1]) if len(compare)>1 else (compare,):
+                        shift = max(hypot(a[0]-b[0],a[1]-b[1]) for a,b in zip(coords,aligned))
+                        if shift <= tolerance and (found is None or (shift,index)<found[:2]):
+                            found = (shift,index,aligned)
             if found is None:
                 missing.append((kind,coords))
             else:
                 offsets.append(found[0])
                 used.add(found[1])
+                matched_pairs.append({"reference":coords,"generated":found[2],"shift_pt":found[0]})
         return {"missing":missing, "extra":[item for i,item in enumerate(right) if i not in used],
-                "matched":len(used), "max_matched_shift_pt":max(offsets,default=None)}
+                "matched":len(used),"matched_pairs":matched_pairs,
+                "max_matched_shift_pt":max(offsets,default=None)}
     def geometry(data, matrix):
         for kind, points in data["paths"]:
             coords = tuple(transform(matrix,p) for p in points)
@@ -194,7 +254,7 @@ def differences(reference, generated, mapping, tolerance):
                          [(s,(p,)) for s,p in generated["text"]])}
 
 
-def overlay_png(reference, generated, mapping, path, region=None):
+def overlay_png(reference, generated, mapping, path, region=None, comparison=None):
     from PIL import Image, ImageDraw
     aligned = [(kind, tuple(transform(mapping,p) for p in coords)) for kind,coords in reference]
     points = [p for _,coords in (*aligned,*generated) for p in coords]
@@ -218,6 +278,26 @@ def overlay_png(reference, generated, mapping, path, region=None):
             else:
                 seq=coords
             drawing.line([((x-left)*scale,(top-y)*scale) for x,y in seq], fill=color, width=2)
+    if comparison:
+        def pixel(p):
+            return ((p[0]-left)*scale,(top-p[1])*scale)
+        for item in comparison["geometry"]["matched_pairs"]:
+            a,b=map(pixel,(item["reference"][0],item["generated"][0]))
+            if item["shift_pt"]>1e-9:
+                drawing.line((a,b),fill="#d78100",width=2)
+                drawing.ellipse((a[0]-3,a[1]-3,a[0]+3,a[1]+3),outline="#d78100")
+            else:
+                drawing.point(a,fill="#207750")
+        for key,color in (("missing","#cc281d"),("extra","#1655b4")):
+            for _,coords in comparison["text"][key]:
+                x,y=pixel(coords[0])
+                drawing.rectangle((x-3,y-3,x+3,y+3),outline=color,width=2)
+        for item in comparison["text"]["matched_pairs"]:
+            a,b=map(pixel,(item["reference"][0],item["generated"][0]))
+            if item["shift_pt"]>1e-9:
+                drawing.line((a,b),fill="#d78100",width=2)
+            x,y=b
+            drawing.rectangle((x-3,y-3,x+3,y+3),outline="#207750" if item["shift_pt"]<=1e-9 else "#d78100")
     with path.open("xb") as stream:
         image.save(stream, format="PNG")
 

@@ -31,8 +31,8 @@ def probe_instance(route=None):
             return {"status": "no_visible_rot_instance"}
         return {"status": "probe_failed", "category": classify(exc), "type": type(exc).__name__}
     status = "identified" if host.year and host.product == "autocad" else "unverified"
-    if route and (host.year != route.year or (route.progid != capabilities.AUTOCAD_PROGID and
-                  ntpath.normcase(host.executable) != ntpath.normcase(route.executable))):
+    if route and (host.product != "autocad" or host.year != route.year or not ntpath.isabs(host.executable)
+                  or ntpath.normcase(host.executable) != ntpath.normcase(route.executable)):
         status = "mismatch"
     return {"status": status, "year": host.year, "product": host.product}
 

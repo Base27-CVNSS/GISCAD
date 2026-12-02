@@ -59,9 +59,9 @@ def _connect(client, expected_year):
             raise VersionConflict("COM registration changed during lookup. Keep the DXF and retry after inspecting doctor.")
         app = client.Dispatch(progid) if progid == AUTOCAD_PROGID else client.DispatchEx(progid)
     host = ready_identity(app)
-    specific_path_mismatch = (progid != AUTOCAD_PROGID and
-                              ntpath.normcase(host.executable) != ntpath.normcase(selected.executable))
-    if expected_year is not None and (host.year != expected_year or host.product != "autocad" or specific_path_mismatch):
+    path_mismatch = selected and (not ntpath.isabs(host.executable) or
+                   ntpath.normcase(host.executable) != ntpath.normcase(selected.executable))
+    if expected_year is not None and (host.year != expected_year or host.product != "autocad" or path_mismatch):
         actual = f"{host.product} {host.year}" if host.year is not None else "unverified"
         raise VersionConflict(
             f"AutoCAD {expected_year} requested; the COM session returned {actual} "
@@ -213,7 +213,8 @@ def plot(c, target, *, rebind):
 
 
 EDITABLE_KINDS = {"AcDbLine", "AcDbCircle", "AcDbArc", "AcDbPolyline", "AcDbText", "AcDbMText",
-                  "AcDbHatch", "AcDbRotatedDimension", "AcDbAlignedDimension", "AcDbFcf"}
+                  "AcDbHatch", "AcDbRotatedDimension", "AcDbAlignedDimension", "AcDbFcf",
+                  "AcDbMLeader", "AcDbLeader", "AcDbEllipse", "AcDbSpline"}
 
 
 def _edit_inputs(c, rebind):

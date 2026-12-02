@@ -1,5 +1,6 @@
 """Geometry, units, execution-depth and PDF comparisons with independent fixtures."""
 from copy import deepcopy
+import math
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
@@ -10,6 +11,7 @@ from pypdf.generic import DecodedStreamObject, NameObject
 
 from omnicad import cli, dxf, intake, oqa, records, reference_pdf
 from omnicad.manifest import InvalidJob, load
+from omnicad.paper import check_pdf
 from test_v12 import ROOT, temp
 
 
@@ -66,11 +68,28 @@ class Drawing(TestCase):
                 dxf.save_new(dxf.build(job),path)
                 doc=ezdxf.readfile(path)
                 self.assertEqual(doc.units,code)
+                measure=int(unit not in {"in","ft"})
+                self.assertEqual(doc.header["$MEASUREMENT"],measure)
                 self.assertTrue(records.clean(dxf.audit(doc,job)))
                 dim=doc.modelspace().query("DIMENSION")[0]
+                self.assertAlmostEqual(dim.get_measurement()*factor,200)
+                self.assertAlmostEqual(math.dist(dim.dxf.defpoint2,dim.dxf.defpoint3)*factor,200)
                 self.assertAlmostEqual(dim.get_measurement()*dim.override().get("dimlfac",1),20)
+                self.assertAlmostEqual(dim.override().get("dimtxt")*factor,2.5*job["sheet"]["scale_denominator"])
+                self.assertAlmostEqual(dim.override().get("dimasz")*factor,1.8*job["sheet"]["scale_denominator"])
                 view=doc.layouts.get(dxf.LAYOUT).query(f'VIEWPORT[layer=="{dxf.VIEW_LAYER}"]')[0]
                 self.assertAlmostEqual(view.dxf.view_height*factor/view.dxf.height,job["sheet"]["scale_denominator"])
+                pdf=Path(t)/"sheet.pdf"
+                writer=PdfWriter()
+                writer.add_blank_page(*(v*72/25.4 for v in job["sheet"]["size_mm"]))
+                writer.write(pdf)
+                self.assertTrue(check_pdf(pdf,job)["paper_and_crop_ok"])
+                doc.header["$MEASUREMENT"]=1-measure
+                self.assertFalse(records.clean(dxf.audit(doc,job)))
+                doc.header["$MEASUREMENT"]=measure
+                doc.units=4 if code!=4 else 1
+                self.assertFalse(records.clean(dxf.audit(doc,job)))
+                doc.units=code
                 override=dim.override()
                 override.update({"dimlfac":1.1234})
                 override.commit()

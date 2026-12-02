@@ -42,7 +42,7 @@ def build(job):
     d.header["$LASTSAVEDBY"] = ""
     d.units=units.INSUNITS[job["units"]]
     d.header["$PSLTSCALE"]=0
-    d.header["$MEASUREMENT"]=1
+    d.header["$MEASUREMENT"]=units.measurement(job)
     d.appids.new(APPID)
     d.styles.new(FONT_STYLE,dxfattribs={"font":job.get("font","Arial.ttf")})
     for name,pattern in (("CENTER",[30,18,-4,4,-4]),("DASHED",[18,12,-6])):
@@ -56,9 +56,10 @@ def build(job):
         a={"layer":spec["layer"]}
         kind=spec["type"]
         if kind in annotations.TYPES:
-            entity=annotations.draw(m,spec,a,units.viewport_scale(job))
+            entity=annotations.draw(m,spec,a,units.viewport_scale(job),unit_mm=units.MM[job["units"]])
         elif kind in primitives.TYPES:
-            entity=primitives.draw(m,spec,a)
+            entity=primitives.draw(m,spec,a,unit_mm=units.MM[job["units"]],text_style=FONT_STYLE,
+                                   paper_scale=units.viewport_scale(job))
         elif kind=="line":
             entity=m.add_line(spec["start"],spec["end"],dxfattribs=a)
         elif kind=="circle":
@@ -128,7 +129,7 @@ def indexed(space):
     return ids
 
 
-def compare(spec, entity, tol, *, dimfactor=1.):
+def compare(spec, entity, tol, *, dimfactor=1., unit_mm=1., paper_scale=1.):
     def close(actual, expected):
         if isinstance(expected,(list,tuple)):
             values = tuple(actual)
@@ -146,9 +147,10 @@ def compare(spec, entity, tol, *, dimfactor=1.):
         return ["polyline elevation"]
     kind=spec["type"]
     if kind in annotations.TYPES:
-        return annotations.compare(spec, entity, close)
+        return annotations.compare(spec, entity, close, unit_mm=unit_mm)
     if kind in primitives.TYPES:
-        return primitives.compare(spec, entity, close)
+        return primitives.compare(spec, entity, close, unit_mm=unit_mm, text_style=FONT_STYLE,
+                                  paper_scale=paper_scale)
     attrs={"line":[("start","start"),("end","end")],
            "linear_dimension":[("defpoint2","start"),("defpoint3","end")],
            "circle":[("center","center"),("radius","radius")],
@@ -269,7 +271,8 @@ def audit(doc,job):
     issues={}
     for spec in job["entities"]:
         key=spec["id"]
-        bad=compare(spec,ids[key],tol,dimfactor=units.dimension_factor(job)) if key in ids else ["missing"]
+        bad=compare(spec,ids[key],tol,dimfactor=units.dimension_factor(job),
+                    unit_mm=units.MM[job["units"]],paper_scale=units.viewport_scale(job)) if key in ids else ["missing"]
         if bad:
             issues[key]=bad
     layer_errors=[]
@@ -281,7 +284,9 @@ def audit(doc,job):
         if (got.color,got.lineweight,got.linetype.upper())!=(a.get("color",7),a.get("weight",25),a.get("linetype","CONTINUOUS").upper()):
             layer_errors.append(name)
     expected={entity["id"] for entity in job["entities"]}
-    unit_check = {"units_mm":doc.units==4}
+    unit_check = {"units_mm":doc.units==4,
+                  "measurement_match":doc.header.get("$MEASUREMENT")==units.measurement(job),
+                  "measurement":doc.header.get("$MEASUREMENT")}
     if job["version"] == 2:
         unit_check.update(units_match=doc.units==units.INSUNITS[job["units"]], model_units=job["units"])
     return {**unit_check,"entity_errors":issues,"unexpected_ids":sorted(set(ids)-expected),

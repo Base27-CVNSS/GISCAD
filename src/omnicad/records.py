@@ -36,7 +36,8 @@ def drawing_checkpoint(job, path):
 def clean(audit):
     flags=("entity_errors","unexpected_ids","untagged_model_entities","layers_bad","sheet_errors",
            "duplicates","possible_text_overlaps","audit_errors","audit_fixes")
-    return audit.get("units_match", audit["units_mm"]) and not any(audit[k] for k in flags) and not audit.get("internal_notes")
+    return (audit.get("units_match", audit["units_mm"]) and audit.get("measurement_match", True)
+            and not any(audit[k] for k in flags) and not audit.get("internal_notes"))
 
 
 def trace(job,audit,artifacts,reviews=None):
