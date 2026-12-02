@@ -91,8 +91,9 @@ def geometry_errors(spec, entity, tol):
     elif kind == "angular_dimension":
         witnesses = (entity.dxf.defpoint2, entity.dxf.defpoint3)
         center = entity.dxf.defpoint4
-        if Vec2(center).distance(spec["center"]) > tol or abs(
-            Vec2(center).distance(entity.dxf.defpoint) - Vec2(center).distance(spec["base"])
+        origin = Vec2(center)
+        if origin.distance(Vec2(spec["center"])) > tol or abs(
+            origin.distance(Vec2(entity.dxf.defpoint)) - origin.distance(Vec2(spec["base"]))
         ) > tol:
             errors.append("angular vertex or arc position")
     else:
@@ -103,7 +104,7 @@ def geometry_errors(spec, entity, tol):
         expected = (origin, origin+radial) if kind == "radius_dimension" else (origin+radial, origin-radial)
         if max(a.distance(expected[0]), b.distance(expected[1])) > tol:
             errors.append("radial center, radius or direction")
-    if any(Vec2(actual).distance(spec[key]) > tol or abs(actual.z) > tol
+    if any(Vec2(actual).distance(Vec2(spec[key])) > tol or abs(actual.z) > tol
            for actual, key in zip(witnesses, ("start", "end"))):
         errors.append("dimension witnesses")
     measured = entity.get_measurement()

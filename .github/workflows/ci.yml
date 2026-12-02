@@ -47,7 +47,7 @@ jobs:
             cat "$log"
           else
             cat "$log"
-            detail="$(sed -n '/^FAIL: \|^ERROR: /,$p' "$log" | head -c 3500)"
+            detail="$(awk '/^(FAIL|ERROR): / { show=1 } show { print; if (++lines==25) exit }' "$log")"
             if [ -z "$detail" ]; then
               detail="$(tail -c 3500 "$log")"
             fi
@@ -57,5 +57,10 @@ jobs:
             echo "::error title=Python regression failure::$detail"
             exit 1
           fi
+      - name: Exercise pure Python DXF geometry
+        if: runner.os == 'Linux' && matrix.python == '3.12'
+        env:
+          EZDXF_DISABLE_C_EXT: '1'
+        run: python -m unittest discover -s tests -p 'test_v13*.py' -v
       - run: python -m compileall -q src prototypes
       - run: python -m omnicad --help

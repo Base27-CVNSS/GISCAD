@@ -110,7 +110,7 @@ def _paper(doc, job, findings):
     frame_layer = "_omnicad_frame"
     page = doc.layouts.get(LAYOUT)
     frame = [e for e in page.query("LWPOLYLINE") if e.dxf.layer.casefold() == frame_layer]
-    corners = [(right-160,bottom),(right,bottom),(right,bottom+38),(right-160,bottom+38)]
+    corners = [Vec2(right-160,bottom),Vec2(right,bottom),Vec2(right,bottom+38),Vec2(right-160,bottom+38)]
     if (len(frame) != 2 or not frame[1].closed or len(frame[1]) != 4
             or any(not any(Vec2(p).distance(corner) <= tol for p in frame[1].get_points("xy"))
                    for corner in corners)):
