@@ -2,6 +2,8 @@
 
 ## 1.3.0rc1
 
+- Added release qualification for 90 layout combinations spanning three densities, three plot scales, five model units and short/long labels. Added checks for lane exhaustion, explicit dimension witnesses and the five drafting profiles.
+- Updated the Windows/Linux CI workflow to check wheel contents against the checkout before running the installed package. Added a profile-by-profile standards and compatibility audit.
 - Added a bundled OmniGB catalog and opt-in drafting profiles for mechanical, architectural, civil, food-process and workshop drawings. Reports distinguish catalog evidence, editable project presets, and clause review.
 - Added a reversible `draft-layout` workflow for selected linear or aligned dimensions and leaders. It measures rendered text using an available font, checks drawing obstacles and viewport bounds, and writes a separate manifest and edit report.
 - Added editable aligned, three-point angular, radius and diameter dimensions to manifest v2. Drafting QA validates witness coordinates, native measurements, display units, ordered dimension chains, title blocks, and declared flow connections.

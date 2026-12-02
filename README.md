@@ -22,6 +22,8 @@ OmniCAD 是我为 Codex 开发的开源 AI CAD 自动绘图 Skill，结合可编
 
 **V1.3.0rc1 候选**内置 OmniGB 标准题录与专业制图配置。可在独立清单中排布指定尺寸和引线，检查原生测量、尺寸链、文字、图框与工艺节点连接。规范题录、项目预设与人工条款核查分别记录。候选安装和示例见[制图配置与验收](references/drafting-v13.md)。
 
+候选能力范围、AutoCAD 实测边界及尺寸关联限制见 [OmniGB 审计与兼容性](references/omnigb-rc1-audit.md)。
+
 ## 自动绘图演示
 
 <p align="center"><img src="assets/OmniCAD-light(1).gif" alt="OmniCAD 自动绘制法兰工程图演示" width="100%"></p>

@@ -2,16 +2,20 @@
 
 ## 安装与回滚 / Installation and rollback
 
-Verify the wheel against the candidate's SHA-256 list. Install it in a new Python 3.10+ environment. Keep the previous Skill directory and environment available for rollback. The candidate uses the same native safety circuit as RC4.
+Verify the wheel against the candidate's SHA-256 list. For the installation ZIP, open a terminal in the extracted project folder. Install it in a new Python 3.10+ environment. Keep the previous Skill directory and environment available for rollback. The candidate uses the same native safety circuit as RC4.
 
 ```powershell
 python -m venv .venv-omnicad-v13
 $candidatePython = ".\.venv-omnicad-v13\Scripts\python.exe"
-& $candidatePython -m pip install ".\omnicad_skill-1.3.0rc1-py3-none-any.whl[intake,autocad]"
+$candidateWheel = ".\packages\omnicad_skill-1.3.0rc1-py3-none-any.whl"
+& $candidatePython -m pip install "$candidateWheel[intake,autocad]"
+& $candidatePython -m pip check
 & $candidatePython -m omnicad doctor --workspace .
 ```
 
 离线 DXF 可省略 `autocad` extra。原生 DWG 和 AutoCAD PDF 需 Windows 可访问的完整版 AutoCAD。AutoCAD LT 不进入 COM 路径。回滚时将 Agent 指回原 Skill 目录，使用此前的解释器和安装包。额外的安装、权限和版本冲突处理见[安装指南](install-v12.md)。
+
+独立下载 wheel 时，将 `$candidateWheel` 指向下载文件。Linux 的离线安装可使用 `python -m pip install './packages/omnicad_skill-1.3.0rc1-py3-none-any.whl[intake]'`。能力证据及已知限制见 [OmniGB 审计与兼容性](omnigb-rc1-audit.md)。
 
 ## 从清单到出图 / Drafting workflow
 
